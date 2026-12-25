@@ -98,7 +98,6 @@ export function ProfileModal({
     }
     try {
       localStorage.removeItem('ssc_weekly_routine_v1');
-      localStorage.removeItem('ssc_guest_tasks');
       localStorage.removeItem('ssc_exam_date');
     } catch {
       // ignore storage errors
@@ -406,7 +405,7 @@ export function ProfileModal({
                     ডিভাইসের অস্থায়ী ডেটা রিসেট
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    শুধু রুটিন ও গেস্ট টাস্ক ক্লিয়ার হবে (অ্যাকাউন্ট সুরক্ষিত)
+                    শুধু রুটিন ও পরীক্ষার তারিখ রিসেট হবে (অ্যাকাউন্ট সুরক্ষিত)
                   </p>
                 </div>
                 <button

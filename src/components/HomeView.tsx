@@ -118,12 +118,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
       setSuggestionsCount(null);
       setRecentSuggestions([]);
       setNotices([]);
-      try {
-        const local = localStorage.getItem('ssc_guest_tasks');
-        if (local) setTasks(JSON.parse(local));
-      } catch {
-        setTasks([]);
-      }
+      setTasks([]);
       return;
     }
 
@@ -184,24 +179,11 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
 
   async function handleAddTask(e: React.FormEvent) {
     e.preventDefault();
+    if (!user) return;
     const clean = taskTitle.trim().slice(0, FIELD_LIMITS.TASK_TITLE_MAX);
     if (!clean) return;
     const id = generateSafeId('task');
     setTaskTitle('');
-
-    if (!user) {
-      const guestTask: StudyTask = {
-        id,
-        ownerId: 'guest',
-        title: clean,
-        subject: taskSubject,
-        completed: false,
-      };
-      const updated = [guestTask, ...tasks];
-      setTasks(updated);
-      localStorage.setItem('ssc_guest_tasks', JSON.stringify(updated));
-      return;
-    }
 
     const path = `users/${user.uid}/tasks/${id}`;
     try {
@@ -221,13 +203,9 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
   }
 
   async function handleToggleTask(task: StudyTask) {
+    if (!user) return;
     const nextDone = !task.completed;
     setTasks((prev) => prev.map((t) => (t.id === task.id ? { ...t, completed: nextDone } : t)));
-    if (!user) {
-      const updated = tasks.map((t) => (t.id === task.id ? { ...t, completed: nextDone } : t));
-      localStorage.setItem('ssc_guest_tasks', JSON.stringify(updated));
-      return;
-    }
     try {
       await updateDoc(doc(db, 'users', user.uid, 'tasks', task.id), {
         title: task.title,
@@ -241,12 +219,8 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
   }
 
   async function handleDeleteTask(taskId: string) {
+    if (!user) return;
     setTasks((prev) => prev.filter((t) => t.id !== taskId));
-    if (!user) {
-      const updated = tasks.filter((t) => t.id !== taskId);
-      localStorage.setItem('ssc_guest_tasks', JSON.stringify(updated));
-      return;
-    }
     try {
       await deleteDoc(doc(db, 'users', user.uid, 'tasks', taskId));
     } catch (error) {

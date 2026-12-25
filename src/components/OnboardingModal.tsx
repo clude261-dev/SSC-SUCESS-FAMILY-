@@ -18,28 +18,39 @@ export function OnboardingModal() {
   const [bio, setBio] = useState('');
   const [saving, setSaving] = useState(false);
 
+  const initializedModeRef = React.useRef<string | null>(null);
+
   useEffect(() => {
-    if (!welcomeMode || !user) return;
+    if (!welcomeMode || !user) {
+      initializedModeRef.current = null;
+      return;
+    }
+    const modeKey = `${welcomeMode}:${user.uid}`;
+    if (initializedModeRef.current === modeKey) return;
+    initializedModeRef.current = modeKey;
+
     setStep('welcome');
     setDisplayName(profile?.displayName || user.displayName || '');
     setStudentClass(profile?.studentClass || 'Class 10');
     setTargetGroup(profile?.targetGroup || 'Science');
     setBio(profile?.bio || '');
+  }, [welcomeMode, user, profile]);
 
+  useEffect(() => {
+    if (!welcomeMode) return;
     if (welcomeMode === 'setup') {
       const timer = window.setTimeout(() => {
         setStep('setup');
       }, 2000);
       return () => window.clearTimeout(timer);
     }
-
     if (welcomeMode === 'returning') {
       const timer = window.setTimeout(() => {
         dismissWelcome();
       }, 2200);
       return () => window.clearTimeout(timer);
     }
-  }, [welcomeMode, user, profile, dismissWelcome]);
+  }, [welcomeMode, dismissWelcome]);
 
   if (!welcomeMode || !user) return null;
 

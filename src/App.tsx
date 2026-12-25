@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ShieldAlert } from 'lucide-react';
+import { GraduationCap, Loader2, ShieldAlert } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
 import { AiTutorView } from './components/AiTutorView';
 import { AuthProvider, useAuth } from './components/AuthContext';
@@ -8,6 +8,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { FeedView } from './components/FeedView';
 import { Header } from './components/Header';
 import { HomeView } from './components/HomeView';
+import { LoginGate } from './components/LoginGate';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ProfileModal } from './components/ProfileModal';
 import { QuizView } from './components/QuizView';
@@ -16,7 +17,7 @@ import { DEFAULT_EXAM_DATE_ISO } from './lib/constants';
 import { AppTab } from './types';
 
 function AppShell() {
-  const { authError, clearAuthError, isRemoved, signOutUser } = useAuth();
+  const { user, authReady, authError, clearAuthError, isRemoved, signOutUser } = useAuth();
   const [historyStack, setHistoryStack] = useState<AppTab[]>(['home']);
   const activeTab = historyStack[historyStack.length - 1] || 'home';
 
@@ -91,6 +92,32 @@ function AppShell() {
   function openProfileOrSettings(tab: 'profile' | 'settings') {
     setProfileInitialTab(tab);
     setProfileOpen(true);
+  }
+
+  if (!authReady) {
+    return (
+      <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-6">
+        <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-teal-700 text-white shadow-md">
+          <GraduationCap className="h-8 w-8" />
+        </span>
+        <div className="text-center space-y-1">
+          <p className="font-display text-lg font-bold">SSC Success Point Family</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400 inline-flex items-center gap-1.5">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            লগইন যাচাই করা হচ্ছে...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <LoginGate
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+      />
+    );
   }
 
   if (isRemoved) {

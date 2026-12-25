@@ -1,8 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   User,
+  browserLocalPersistence,
+  getRedirectResult,
   onAuthStateChanged,
+  setPersistence,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from 'firebase/auth';
 import {
@@ -28,6 +32,7 @@ interface AuthContextValue {
   user: User | null;
   profile: UserProfile | null;
   authReady: boolean;
+  signingIn: boolean;
   isSiteOwner: boolean;
   isAdmin: boolean;
   isRemoved: boolean;
@@ -48,156 +53,247 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+function mapFirebaseAuthError(error: unknown): string | null {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error);
+
+  if (
+    code === 'auth/popup-closed-by-user' ||
+    code === 'auth/cancelled-popup-request' ||
+    msg.includes('popup-closed-by-user') ||
+    msg.includes('cancelled-popup-request')
+  ) {
+    return null;
+  }
+  if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+    return 'এই ওয়েবসাইট ডোমেইনটি এখনো Firebase লগইনের জন্য অনুমোদিত নয়।';
+  }
+  if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+    return 'ইন্টারনেট সংযোগ দুর্বল। নেটওয়ার্ক চেক করে আবার চেষ্টা করো।';
+  }
+  if (code === 'auth/web-storage-unsupported' || msg.includes('web-storage-unsupported')) {
+    return 'ব্রাউজারের কুকি ও স্টোরেজ চালু করে আবার চেষ্টা করো।';
+  }
+  if (code === 'auth/user-disabled' || msg.includes('user-disabled')) {
+    return 'এই গুগল অ্যাকাউন্টটি নিষ্ক্রিয় করা হয়েছে।';
+  }
+  if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+    return 'পপ-আপ ব্লক করা হয়েছে। ব্রাউজারের পপ-আপ অনুমতি চালু করে অথবা সরাসরি Chrome/Safari-তে খুলে আবার চেষ্টা করো।';
+  }
+  return 'গুগল লগইন সম্পন্ন হয়নি। আবার চেষ্টা করো অথবা Chrome/Safari ব্রাউজারে খুলে লগইন করো।';
+}
+
+function isInIframe(): boolean {
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState('');
   const [welcomeMode, setWelcomeMode] = useState<WelcomeMode>(null);
-  const freshLoginRef = React.useRef(false);
+  const freshLoginRef = useRef(false);
 
-  const isSiteOwner = Boolean(user?.emailVerified && user?.email === ADMIN_EMAIL);
+  const normalizedEmail = (user?.email || '').toLowerCase();
+  const isSiteOwner = Boolean(user?.emailVerified && normalizedEmail === ADMIN_EMAIL.toLowerCase());
   const isRemoved = !isSiteOwner && profile?.status === 'removed';
   const isAdmin = isSiteOwner || (!isRemoved && (profile?.role === 'admin' || profile?.role === 'owner'));
 
   const syncUserProfile = useCallback(async (firebaseUser: User) => {
     const userRef = doc(db, 'users', firebaseUser.uid);
-    const ownerAccount = Boolean(firebaseUser.emailVerified && firebaseUser.email === ADMIN_EMAIL);
+    const ownerAccount = Boolean(
+      firebaseUser.emailVerified && (firebaseUser.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase()
+    );
+
+    // Clear legacy guest task key if present
     try {
-      const snap = await getDoc(userRef);
-      if (snap.exists()) {
-        const data = snap.data() as UserProfile;
-        // Seamless migration: ensure status field exists, only abraraminutshob@gmail.com holds 'owner'
-        if (ownerAccount && (data.role !== 'owner' || data.status !== 'active')) {
-          await updateDoc(userRef, {
-            role: 'owner',
-            status: 'active',
-            updatedAt: serverTimestamp(),
-          });
-          const refreshed = await getDoc(userRef);
-          if (refreshed.exists()) {
-            setProfile(refreshed.data() as UserProfile);
-            return;
-          }
-        } else if (!ownerAccount && data.role === 'owner') {
-          await updateDoc(userRef, {
-            role: 'member',
-            status: 'active',
-            updatedAt: serverTimestamp(),
-          });
-          const refreshed = await getDoc(userRef);
-          if (refreshed.exists()) {
-            setProfile(refreshed.data() as UserProfile);
-            return;
-          }
-        } else if (!data.status) {
-          await updateDoc(userRef, {
-            status: 'active',
-            updatedAt: serverTimestamp(),
-          });
-          const refreshed = await getDoc(userRef);
-          if (refreshed.exists()) {
-            setProfile(refreshed.data() as UserProfile);
-            return;
-          }
-        }
-        setProfile(data);
-      } else {
-        const defaultName = (firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Student')
-          .trim()
-          .slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX);
-        const role = ownerAccount ? 'owner' : 'member';
+      localStorage.removeItem('ssc_guest_tasks');
+    } catch {
+      // ignore storage errors
+    }
 
-        const newProfile: Record<string, unknown> = {
-          uid: firebaseUser.uid,
-          displayName: defaultName,
-          photoURL: (firebaseUser.photoURL || '').slice(0, 500),
-          studentClass: ownerAccount ? 'Mentor' : 'Class 10',
-          targetGroup: 'Science',
-          bio: '',
-          points: 0,
-          quizzesCompleted: 0,
-          role,
+    const snap = await getDoc(userRef);
+    if (snap.exists()) {
+      const data = snap.data() as UserProfile;
+      if (ownerAccount && (data.role !== 'owner' || data.status !== 'active')) {
+        await updateDoc(userRef, {
+          role: 'owner',
           status: 'active',
-          visibility: 'group',
-          createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        };
+        });
+        const refreshed = await getDoc(userRef);
+        setProfile(refreshed.exists() ? (refreshed.data() as UserProfile) : { ...data, role: 'owner', status: 'active' });
+      } else if (!ownerAccount && data.role === 'owner') {
+        await updateDoc(userRef, {
+          role: 'member',
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+        const refreshed = await getDoc(userRef);
+        setProfile(refreshed.exists() ? (refreshed.data() as UserProfile) : { ...data, role: 'member', status: 'active' });
+      } else if (!data.status) {
+        await updateDoc(userRef, {
+          status: 'active',
+          updatedAt: serverTimestamp(),
+        });
+        const refreshed = await getDoc(userRef);
+        setProfile(refreshed.exists() ? (refreshed.data() as UserProfile) : { ...data, status: 'active' });
+      } else {
+        setProfile(data);
+      }
+    } else {
+      const defaultName = (firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Student')
+        .trim()
+        .slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX);
+      const role = ownerAccount ? 'owner' : 'member';
 
-        await setDoc(userRef, newProfile);
+      const newProfile: Record<string, unknown> = {
+        uid: firebaseUser.uid,
+        displayName: defaultName,
+        photoURL: (firebaseUser.photoURL || '').slice(0, 500),
+        studentClass: ownerAccount ? 'Mentor' : 'Class 10',
+        targetGroup: 'Science',
+        bio: '',
+        points: 0,
+        quizzesCompleted: 0,
+        role,
+        status: 'active',
+        visibility: 'group',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      };
 
-        // Store PII email strictly in owner-only private subcollection
-        if (firebaseUser.email) {
-          const privateRef = doc(db, 'users', firebaseUser.uid, 'private', 'info');
-          try {
-            await setDoc(privateRef, {
-              uid: firebaseUser.uid,
-              email: firebaseUser.email.slice(0, 200),
-              createdAt: serverTimestamp(),
-            });
-          } catch (privateErr) {
-            handleFirestoreError(privateErr, OperationType.CREATE, `users/${firebaseUser.uid}/private/info`);
-          }
+      await setDoc(userRef, newProfile);
+
+      // Store PII email strictly in owner-only private subcollection (non-blocking if transiently denied)
+      if (firebaseUser.email) {
+        try {
+          await setDoc(doc(db, 'users', firebaseUser.uid, 'private', 'info'), {
+            uid: firebaseUser.uid,
+            email: firebaseUser.email.slice(0, 200),
+            createdAt: serverTimestamp(),
+          });
+        } catch (privateErr) {
+          console.warn('Private profile email sync skipped:', privateErr);
         }
-
-        const freshSnap = await getDoc(userRef);
-        if (freshSnap.exists()) {
-          setProfile(freshSnap.data() as UserProfile);
-        }
-        // Brand-new account: trigger animated welcome + account name setup!
-        setWelcomeMode('setup');
-        return;
       }
 
-      // Existing account: show setup if they never finished it on this device after fresh login,
-      // otherwise show smooth returning welcome animation on fresh Google login.
-      const onboardKey = `ssc_onboarded_${firebaseUser.uid}`;
-      if (freshLoginRef.current) {
-        freshLoginRef.current = false;
+      const freshSnap = await getDoc(userRef);
+      if (freshSnap.exists()) {
+        setProfile(freshSnap.data() as UserProfile);
+      }
+      setWelcomeMode('setup');
+      return;
+    }
+
+    const onboardKey = `ssc_onboarded_${firebaseUser.uid}`;
+    if (freshLoginRef.current) {
+      freshLoginRef.current = false;
+      try {
         if (!localStorage.getItem(onboardKey)) {
           setWelcomeMode('setup');
         } else {
           setWelcomeMode('returning');
         }
+      } catch {
+        setWelcomeMode('returning');
       }
-    } catch (error) {
-      handleFirestoreError(error, OperationType.GET, `users/${firebaseUser.uid}`);
     }
   }, []);
 
   useEffect(() => {
+    let mounted = true;
+
+    // Ensure local session persistence so users stay logged in across refreshes
+    setPersistence(auth, browserLocalPersistence).catch(() => {
+      // ignore persistence fallback warnings in restricted browsers
+    });
+
+    // Complete redirect-based login if triggered on mobile/popup-blocked browser
+    getRedirectResult(auth)
+      .then((result) => {
+        if (result?.user && mounted) {
+          freshLoginRef.current = true;
+        }
+      })
+      .catch((err) => {
+        if (!mounted) return;
+        const friendly = mapFirebaseAuthError(err);
+        if (friendly) setAuthError(friendly);
+      });
+
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!mounted) return;
       setUser(firebaseUser);
       if (firebaseUser) {
         try {
+          setAuthError('');
           await syncUserProfile(firebaseUser);
         } catch (err) {
           console.error('Profile sync failed:', err);
-          setAuthError('প্রোফাইল লোড করতে সমস্যা হয়েছে। অনুগ্রহ করে আবার চেষ্টা করো।');
+          if (mounted) {
+            setAuthError('প্রোফাইল লোড করতে সমস্যা হয়েছে। ইন্টারনেট চেক করে পেজটি রিফ্রেশ করো।');
+          }
         }
       } else {
         setProfile(null);
         setWelcomeMode(null);
       }
-      setAuthReady(true);
+      if (mounted) setAuthReady(true);
     });
-    return unsub;
+
+    return () => {
+      mounted = false;
+      unsub();
+    };
   }, [syncUserProfile]);
 
   const signInWithGoogle = useCallback(async () => {
+    if (signingIn) return;
     setAuthError('');
+    setSigningIn(true);
+    freshLoginRef.current = true;
     try {
-      freshLoginRef.current = true;
       await signInWithPopup(auth, googleProvider);
     } catch (error) {
       freshLoginRef.current = false;
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('popup-closed-by-user') || msg.includes('cancelled-popup-request')) {
-        return;
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code || '')
+          : '';
+
+      // Automatically fall back to redirect sign-in on top-level mobile browsers where popups are blocked
+      if (
+        (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') &&
+        !isInIframe()
+      ) {
+        try {
+          freshLoginRef.current = true;
+          await signInWithRedirect(auth, googleProvider);
+          return;
+        } catch (redirectError) {
+          freshLoginRef.current = false;
+          const redirectFriendly = mapFirebaseAuthError(redirectError);
+          if (redirectFriendly) setAuthError(redirectFriendly);
+          return;
+        }
       }
-      setAuthError('গুগল লগইন সম্পন্ন হয়নি। পপ-আপ ব্লকার বন্ধ রেখে আবার চেষ্টা করো।');
+
+      const friendly = mapFirebaseAuthError(error);
+      if (friendly) setAuthError(friendly);
+    } finally {
+      setSigningIn(false);
     }
-  }, []);
+  }, [signingIn]);
 
   const signOutUser = useCallback(async () => {
     setAuthError('');
@@ -278,6 +374,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         profile,
         authReady,
+        signingIn,
         isSiteOwner,
         isAdmin,
         isRemoved,
