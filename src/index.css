@@ -1,0 +1,243 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", "Hind Siliguri", system-ui, sans-serif;
+    --font-sans: "Hind Siliguri", "Plus Jakarta Sans", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    font-size: 16px;
+    -webkit-text-size-adjust: 100%;
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html.font-scale-lg {
+    font-size: 17.5px;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Smooth momentum scroll container for mobile chat & carousels */
+.scroll-touch {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+@keyframes softPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes welcomeCrest {
+  0% {
+    opacity: 0;
+    transform: scale(0.55) rotate(-12deg);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06) rotate(2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+@keyframes welcomeRise {
+  0% {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes progressBarFill {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes likePop {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.32);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes ringPulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(0.85);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+.animate-pop-in {
+  animation: softPopIn 160ms ease-out;
+}
+
+.animate-welcome-crest {
+  animation: welcomeCrest 650ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-welcome-rise {
+  opacity: 0;
+  animation: welcomeRise 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-progress-fill {
+  transform-origin: left center;
+  animation: progressBarFill 1900ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-like-pop {
+  animation: likePop 300ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-ring-pulse {
+  animation: ringPulse 1800ms ease-out infinite;
+}
+
+/* Custom calm scrollbar (desktop) */
+@media (min-width: 768px) {
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.25);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(100, 116, 139, 0.45);
+  }
+}
+
+/* Markdown prose formatting inside AI tutor & suggestions */
+.study-prose {
+  font-size: 0.95rem;
+  line-height: 1.7;
+}
+.study-prose p {
+  margin-bottom: 0.65rem;
+}
+.study-prose p:last-child {
+  margin-bottom: 0;
+}
+.study-prose h1, .study-prose h2, .study-prose h3 {
+  font-weight: 700;
+  margin-top: 1rem;
+  margin-bottom: 0.4rem;
+}
+.study-prose ul, .study-prose ol {
+  padding-left: 1.3rem;
+  margin-bottom: 0.65rem;
+}
+.study-prose ul {
+  list-style-type: disc;
+}
+.study-prose ol {
+  list-style-type: decimal;
+}
+.study-prose li {
+  margin-bottom: 0.25rem;
+}
+.study-prose strong {
+  font-weight: 700;
+}
+.study-prose code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  background-color: rgba(15, 118, 110, 0.08);
+}
+.study-prose pre {
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  margin: 0.65rem 0;
+  background-color: rgba(15, 23, 42, 0.92);
+  color: #f8fafc;
+}
+.study-prose pre code {
+  background: transparent;
+  padding: 0;
+  color: inherit;
+}
+.study-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.875rem;
+}
+.study-prose th, .study-prose td {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  padding: 0.4rem 0.6rem;
+  text-align: left;
+}
+.study-prose th {
+  font-weight: 600;
+  background-color: rgba(15, 118, 110, 0.06);
+}

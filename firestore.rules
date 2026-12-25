@@ -1,0 +1,753 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Primary Website Owner (strictly verified real owner email)
+    function isSiteOwner() {
+      return isVerifiedUser() && request.auth.token.email == 'abraraminutshob@gmail.com';
+    }
+
+    // Staff = Site Owner OR active Admin promoted by Owner
+    function isAdmin() {
+      return isSiteOwner() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' &&
+        (
+          !('status' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+        )
+      );
+    }
+
+    // Ensure removed members cannot post/mutate content
+    function isActiveMember() {
+      return isSiteOwner() || (
+        isVerifiedUser() && (
+          !exists(/databases/$(database)/documents/users/$(request.auth.uid)) ||
+          !('status' in get(/databases/$(database)/documents/users/$(request.auth.uid)).data) ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status == 'active'
+        )
+      );
+    }
+
+    function isAllowedChannel(channelId) {
+      return channelId in ['general', 'suggestions', 'math-science', 'bangla-english', 'ict-gk', 'exam-help'];
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalSafeUrl(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is string &&
+        data[field].size() <= maxLen &&
+        (data[field].size() == 0 || data[field].matches('^(https?://[^\\s]+|/api/uploads/[a-zA-Z0-9_\\-]+\\.[a-zA-Z0-9]+)$'))
+      );
+    }
+
+    function hasAnySuggestionAttachment(data) {
+      return (('pdfUrl' in data) && data.pdfUrl is string && data.pdfUrl.size() > 0)
+        || (('imageUrl' in data) && data.imageUrl is string && data.imageUrl.size() > 0)
+        || (('videoUrl' in data) && data.videoUrl is string && data.videoUrl.size() > 0)
+        || (('extraLink' in data) && data.extraLink is string && data.extraLink.size() > 0);
+    }
+
+    // --- Entity Validation Blueprints (no existing()/diff() inside!) ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'studentClass', 'targetGroup',
+          'points', 'quizzesCompleted', 'role', 'status', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio',
+          'points', 'quizzesCompleted', 'role', 'status', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidOptionalSafeUrl(data, 'photoURL', 500)
+        && data.studentClass in ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'SSC Batch', 'Mentor']
+        && data.targetGroup in ['Science', 'Commerce', 'Humanities', 'General']
+        && isValidOptionalString(data, 'bio', 240)
+        && data.points is int && data.points >= 0 && data.points <= 1000000
+        && data.quizzesCompleted is int && data.quizzesCompleted >= 0 && data.quizzesCompleted <= 100000
+        && data.role in ['owner', 'admin', 'member']
+        && data.status in ['active', 'removed']
+        && data.visibility == 'group'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidStudyTask(data, taskId, userId) {
+      return data.keys().hasAll(['id', 'ownerId', 'title', 'subject', 'completed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'title', 'subject', 'completed', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == taskId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookmark(data, suggestionId) {
+      return data.keys().hasAll(['suggestionId', 'createdAt'])
+        && data.keys().hasOnly(['suggestionId', 'createdAt'])
+        && data.suggestionId is string && data.suggestionId == suggestionId && isValidId(data.suggestionId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChatMessage(data, channelId, messageId) {
+      return data.keys().hasAll([
+          'id', 'channelId', 'authorId', 'authorName', 'text',
+          'isAiMessage', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'channelId', 'authorId', 'authorName', 'authorPhoto', 'authorClass',
+          'text', 'isAiMessage', 'replyToId', 'replyToAuthor', 'replyToSnippet',
+          'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.channelId is string && data.channelId == channelId && isAllowedChannel(data.channelId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && isValidOptionalSafeUrl(data, 'authorPhoto', 500)
+        && isValidOptionalString(data, 'authorClass', 40)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+        && data.isAiMessage is bool
+        && isValidOptionalString(data, 'replyToId', 128)
+        && isValidOptionalString(data, 'replyToAuthor', 80)
+        && isValidOptionalString(data, 'replyToSnippet', 180)
+        && data.visibility == 'group'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSuggestion(data, suggestionId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'title', 'subject', 'studentClass',
+          'category', 'content', 'upvotesCount', 'pinned', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'authorClass', 'title', 'subject', 'studentClass',
+          'category', 'chapter', 'content',
+          'pdfUrl', 'pdfName', 'imageUrl', 'videoUrl', 'extraLink', 'extraLinkLabel',
+          'upvotesCount', 'pinned', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == suggestionId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && isValidOptionalString(data, 'authorClass', 40)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.studentClass in ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'SSC Batch', 'All Classes']
+        && data.category in [
+          'Suggestion',
+          'CQ / Srijonshil',
+          'MCQ',
+          'Knowledge & Comprehension',
+          'Important CQ/MCQ',
+          'Writing & Grammar',
+          'Board Question',
+          'Model Test',
+          'Short Note',
+          'Formula'
+        ]
+        && isValidOptionalString(data, 'chapter', 80)
+        && data.content is string && data.content.size() <= 6000
+        && (data.content.size() >= 1 || hasAnySuggestionAttachment(data))
+        && isValidOptionalSafeUrl(data, 'pdfUrl', 1000)
+        && isValidOptionalString(data, 'pdfName', 140)
+        && isValidOptionalSafeUrl(data, 'imageUrl', 1000)
+        && isValidOptionalSafeUrl(data, 'videoUrl', 1000)
+        && isValidOptionalSafeUrl(data, 'extraLink', 1000)
+        && isValidOptionalString(data, 'extraLinkLabel', 80)
+        && data.upvotesCount is int && data.upvotesCount >= 0 && data.upvotesCount <= 100000
+        && data.pinned is bool
+        && data.visibility in ['group', 'private']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUpvote(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotice(data, noticeId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'title', 'body',
+          'priority', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'title', 'body',
+          'priority', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == noticeId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.body is string && data.body.size() >= 5 && data.body.size() <= 2000
+        && data.priority in ['Normal', 'Important', 'Exam']
+        && data.visibility == 'group'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuizResult(data, resultId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'userName', 'subject', 'score',
+          'totalQuestions', 'pointsEarned', 'visibility', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'userName', 'studentClass', 'subject', 'score',
+          'totalQuestions', 'pointsEarned', 'visibility', 'createdAt'
+        ])
+        && data.id is string && data.id == resultId && isValidId(data.id)
+        && data.userId is string && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && isValidOptionalString(data, 'studentClass', 40)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.score is int && data.score >= 0 && data.score <= 20
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 20
+        && data.score <= data.totalQuestions
+        && data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 200
+        && data.visibility == 'group'
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSocialPost(data, postId) {
+      return data.keys().hasAll([
+          'id', 'authorId', 'authorName', 'text', 'mediaType',
+          'likesCount', 'commentsCount', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'authorId', 'authorName', 'authorPhoto', 'authorClass', 'subject',
+          'text', 'mediaType', 'mediaUrl', 'mediaName',
+          'likesCount', 'commentsCount', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == postId && isValidId(data.id)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && isValidOptionalSafeUrl(data, 'authorPhoto', 500)
+        && isValidOptionalString(data, 'authorClass', 40)
+        && isValidOptionalString(data, 'subject', 60)
+        && data.text is string && data.text.size() <= 3000
+        && data.mediaType in ['none', 'image', 'video', 'audio', 'file']
+        && isValidOptionalSafeUrl(data, 'mediaUrl', 1000)
+        && isValidOptionalString(data, 'mediaName', 140)
+        && (data.text.size() >= 1 || (data.mediaType != 'none' && 'mediaUrl' in data && data.mediaUrl.size() >= 1))
+        && data.likesCount is int && data.likesCount >= 0 && data.likesCount <= 100000
+        && data.commentsCount is int && data.commentsCount >= 0 && data.commentsCount <= 100000
+        && data.visibility == 'group'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPostLike(data, userId) {
+      return data.keys().hasAll(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPostComment(data, postId, commentId) {
+      return data.keys().hasAll(['id', 'postId', 'authorId', 'authorName', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'postId', 'authorId', 'authorName', 'authorPhoto', 'authorClass', 'text', 'createdAt'])
+        && data.id is string && data.id == commentId && isValidId(data.id)
+        && data.postId is string && data.postId == postId && isValidId(data.postId)
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && isValidOptionalSafeUrl(data, 'authorPhoto', 500)
+        && isValidOptionalString(data, 'authorClass', 40)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 800
+        && data.createdAt is timestamp;
+    }
+
+    // --- Collection: users (public profiles, no PII) ---
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn();
+      allow list: if isSignedIn() && existing().visibility == 'group';
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().points == 0
+        && incoming().quizzesCompleted == 0
+        && incoming().status == 'active'
+        && ((incoming().role == 'member' && !isSiteOwner()) || (incoming().role == 'owner' && isSiteOwner()))
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Site Owner can promote/demote admins and remove/restore members (cannot remove/demote self)
+          (isSiteOwner()
+            && ((userId == request.auth.uid && incoming().role == 'owner' && incoming().status == 'active') ||
+                (userId != request.auth.uid && incoming().role in ['admin', 'member']))
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio',
+              'points', 'quizzesCompleted', 'role', 'status', 'updatedAt'
+            ])) ||
+          // Tier 2: Admin can remove/restore regular members only
+          (isAdmin()
+            && existing().role == 'member'
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'updatedAt'
+            ])) ||
+          // Tier 3: Active profile owner can edit own info (role and status locked)
+          (isOwner(userId)
+            && isActiveMember()
+            && incoming().role == existing().role
+            && (!('status' in existing()) || incoming().status == existing().status)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio', 'status', 'updatedAt'
+            ])) ||
+          // Tier 4: Allow safe one-time downgrade if an old non-owner profile had role == 'owner'
+          (isOwner(userId)
+            && !isSiteOwner()
+            && existing().role == 'owner'
+            && incoming().role == 'member'
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'status', 'updatedAt'
+            ])) ||
+          // Tier 5: Site Owner self-sync to ensure role == 'owner' and status == 'active'
+          (isOwner(userId)
+            && isSiteOwner()
+            && incoming().role == 'owner'
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio', 'role', 'status', 'updatedAt'
+            ])) ||
+          // Tier 6: Active profile owner quiz points increment (bounded)
+          (isOwner(userId)
+            && isActiveMember()
+            && incoming().role == existing().role
+            && incoming().status == 'active'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'points', 'quizzesCompleted', 'updatedAt'
+            ])
+            && incoming().points >= existing().points
+            && incoming().points <= existing().points + 200
+            && incoming().quizzesCompleted == existing().quizzesCompleted + 1)
+        );
+
+      allow delete: if isValidId(userId) && (
+        (isSiteOwner() && userId != request.auth.uid) ||
+        (isAdmin() && existing().role == 'member')
+      );
+
+      // --- Subcollection: private PII (strict owner/site owner only) ---
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && docId == 'info' && (isOwner(userId) || isSiteOwner());
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().email == request.auth.token.email
+          && incoming().createdAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().email == request.auth.token.email
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+        allow delete: if isValidId(userId) && isValidId(docId) && isSiteOwner();
+      }
+
+      // --- Subcollection: personal study tasks (strict owner only) ---
+      match /tasks/{taskId} {
+        allow get: if isValidId(userId) && isValidId(taskId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isOwner(userId)
+          && isActiveMember()
+          && isValidStudyTask(incoming(), taskId, userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(taskId)
+          && isOwner(userId)
+          && isActiveMember()
+          && isValidStudyTask(incoming(), taskId, userId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subject', 'completed', 'updatedAt']);
+
+        allow delete: if isVerifiedUser() && isValidId(userId) && isValidId(taskId) && isOwner(userId);
+      }
+
+      // --- Subcollection: saved/bookmarked notes (strict owner only) ---
+      match /bookmarks/{suggestionId} {
+        allow get: if isValidId(userId) && isValidId(suggestionId) && isOwner(userId);
+        allow list: if isOwner(userId) && existing().suggestionId is string;
+
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(suggestionId)
+          && isOwner(userId)
+          && isActiveMember()
+          && isValidBookmark(incoming(), suggestionId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/suggestions/$(suggestionId))
+          && (
+            get(/databases/$(database)/documents/suggestions/$(suggestionId)).data.visibility == 'group' ||
+            get(/databases/$(database)/documents/suggestions/$(suggestionId)).data.authorId == request.auth.uid
+          );
+
+        allow delete: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(suggestionId)
+          && isOwner(userId);
+      }
+    }
+
+    // --- Collection: channels/{channelId}/messages ---
+    match /channels/{channelId}/messages/{messageId} {
+      allow get: if isValidId(channelId) && isAllowedChannel(channelId) && isValidId(messageId) && isSignedIn() && isActiveMember();
+      allow list: if isAllowedChannel(channelId) && isSignedIn() && isActiveMember() && existing().channelId == channelId;
+
+      allow create: if isVerifiedUser()
+        && isActiveMember()
+        && isValidId(channelId)
+        && isAllowedChannel(channelId)
+        && isValidId(messageId)
+        && isValidChatMessage(incoming(), channelId, messageId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(channelId)
+        && isAllowedChannel(channelId)
+        && isValidId(messageId)
+        && isValidChatMessage(incoming(), channelId, messageId)
+        && incoming().id == existing().id
+        && incoming().channelId == existing().channelId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt'])) ||
+          (isOwner(existing().authorId)
+            && isActiveMember()
+            && existing().isAiMessage == false
+            && incoming().isAiMessage == false
+            && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(channelId)
+        && isAllowedChannel(channelId)
+        && isValidId(messageId)
+        && ((isOwner(existing().authorId) && isActiveMember()) || isAdmin());
+    }
+
+    // --- Collection: suggestions ---
+    // Public ('group') suggestions: Owner/Admin only to create, everyone active can read/list.
+    // Private ('private') notes: Created by regular users (or optionally admins), strictly author-only read/list/write/delete.
+    match /suggestions/{suggestionId} {
+      allow get: if isValidId(suggestionId) && isSignedIn() && isActiveMember() && (
+        existing().visibility == 'group' ||
+        (existing().visibility == 'private' && existing().authorId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && isActiveMember() && (
+        existing().visibility == 'group' ||
+        (existing().visibility == 'private' && existing().authorId == request.auth.uid)
+      );
+
+      allow create: if isVerifiedUser()
+        && isActiveMember()
+        && isValidId(suggestionId)
+        && isValidSuggestion(incoming(), suggestionId)
+        && incoming().authorId == request.auth.uid
+        && incoming().upvotesCount == 0
+        && (incoming().pinned == false || isAdmin())
+        && (
+          (isAdmin() && incoming().visibility in ['group', 'private']) ||
+          (!isAdmin() && incoming().visibility == 'private')
+        )
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isActiveMember()
+        && isValidId(suggestionId)
+        && isValidSuggestion(incoming(), suggestionId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && (existing().visibility == 'group' || existing().authorId == request.auth.uid)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subject', 'studentClass', 'category', 'chapter', 'content',
+              'pdfUrl', 'pdfName', 'imageUrl', 'videoUrl', 'extraLink', 'extraLinkLabel',
+              'pinned', 'visibility', 'updatedAt'
+            ])) ||
+          (isOwner(existing().authorId)
+            && incoming().visibility == existing().visibility
+            && incoming().pinned == existing().pinned
+            && incoming().upvotesCount == existing().upvotesCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'subject', 'studentClass', 'category', 'chapter', 'content',
+              'pdfUrl', 'pdfName', 'imageUrl', 'videoUrl', 'extraLink', 'extraLinkLabel',
+              'updatedAt'
+            ])) ||
+          (existing().visibility == 'group'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount', 'updatedAt'])
+            && incoming().upvotesCount == existing().upvotesCount + 1
+            && !exists(/databases/$(database)/documents/suggestions/$(suggestionId)/upvotes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/suggestions/$(suggestionId)/upvotes/$(request.auth.uid))) ||
+          (existing().visibility == 'group'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['upvotesCount', 'updatedAt'])
+            && incoming().upvotesCount == existing().upvotesCount - 1
+            && incoming().upvotesCount >= 0
+            && exists(/databases/$(database)/documents/suggestions/$(suggestionId)/upvotes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/suggestions/$(suggestionId)/upvotes/$(request.auth.uid)))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(suggestionId)
+        && (
+          (isOwner(existing().authorId) && isActiveMember()) ||
+          (isAdmin() && existing().visibility == 'group')
+        );
+
+      match /upvotes/{userId} {
+        allow get: if isValidId(suggestionId) && isValidId(userId) && isSignedIn() && isActiveMember();
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(suggestionId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidUpvote(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/suggestions/$(suggestionId))
+          && get(/databases/$(database)/documents/suggestions/$(suggestionId)).data.visibility == 'group'
+          && getAfter(/databases/$(database)/documents/suggestions/$(suggestionId)).data.upvotesCount
+             == get(/databases/$(database)/documents/suggestions/$(suggestionId)).data.upvotesCount + 1;
+
+        allow delete: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(suggestionId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/suggestions/$(suggestionId))
+          && get(/databases/$(database)/documents/suggestions/$(suggestionId)).data.visibility == 'group'
+          && getAfter(/databases/$(database)/documents/suggestions/$(suggestionId)).data.upvotesCount
+             == get(/databases/$(database)/documents/suggestions/$(suggestionId)).data.upvotesCount - 1;
+      }
+    }
+
+    // --- Collection: notices ---
+    match /notices/{noticeId} {
+      allow get: if isValidId(noticeId) && isSignedIn() && isActiveMember();
+      allow list: if isSignedIn() && isActiveMember() && existing().visibility == 'group';
+
+      allow create: if isAdmin()
+        && isValidId(noticeId)
+        && isValidNotice(incoming(), noticeId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(noticeId)
+        && isValidNotice(incoming(), noticeId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'priority', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(noticeId);
+    }
+
+    // --- Collection: quizResults ---
+    match /quizResults/{resultId} {
+      allow get: if isValidId(resultId) && isSignedIn() && isActiveMember();
+      allow list: if isSignedIn() && isActiveMember() && existing().visibility == 'group';
+
+      allow create: if isVerifiedUser()
+        && isActiveMember()
+        && isValidId(resultId)
+        && isValidQuizResult(incoming(), resultId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(resultId);
+    }
+
+    // --- Collection: posts (social media community feed) ---
+    match /posts/{postId} {
+      allow get: if isValidId(postId) && isSignedIn() && isActiveMember();
+      allow list: if isSignedIn() && isActiveMember() && existing().visibility == 'group';
+
+      allow create: if isVerifiedUser()
+        && isActiveMember()
+        && isValidId(postId)
+        && isValidSocialPost(incoming(), postId)
+        && incoming().authorId == request.auth.uid
+        && incoming().likesCount == 0
+        && incoming().commentsCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isActiveMember()
+        && isValidId(postId)
+        && isValidSocialPost(incoming(), postId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Author edits own post text/subject
+          (isOwner(existing().authorId)
+            && incoming().likesCount == existing().likesCount
+            && incoming().commentsCount == existing().commentsCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'subject', 'updatedAt'])) ||
+          // Atomic like increment
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && incoming().likesCount == existing().likesCount + 1
+            && !exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))) ||
+          // Atomic like decrement
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
+            && incoming().likesCount == existing().likesCount - 1
+            && incoming().likesCount >= 0
+            && exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
+            && !existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))) ||
+          // Atomic comment counter update (bounded +/- 1)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+            && (
+              incoming().commentsCount == existing().commentsCount + 1 ||
+              (incoming().commentsCount == existing().commentsCount - 1 && incoming().commentsCount >= 0)
+            ))
+        );
+
+      allow delete: if isVerifiedUser()
+        && isValidId(postId)
+        && ((isOwner(existing().authorId) && isActiveMember()) || isAdmin());
+
+      match /likes/{userId} {
+        allow get: if isValidId(postId) && isValidId(userId) && isSignedIn() && isActiveMember();
+        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+
+        allow create: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(postId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidPostLike(incoming(), userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.likesCount
+             == get(/databases/$(database)/documents/posts/$(postId)).data.likesCount + 1;
+
+        allow delete: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(postId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.likesCount
+             == get(/databases/$(database)/documents/posts/$(postId)).data.likesCount - 1;
+      }
+
+      match /comments/{commentId} {
+        allow get: if isValidId(postId) && isValidId(commentId) && isSignedIn() && isActiveMember();
+        allow list: if isSignedIn() && isActiveMember() && existing().postId == postId;
+
+        allow create: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && isValidPostComment(incoming(), postId, commentId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.commentsCount
+             == get(/databases/$(database)/documents/posts/$(postId)).data.commentsCount + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isValidId(postId)
+          && isValidId(commentId)
+          && ((isOwner(existing().authorId) && isActiveMember()) || isAdmin())
+          && exists(/databases/$(database)/documents/posts/$(postId))
+          && getAfter(/databases/$(database)/documents/posts/$(postId)).data.commentsCount
+             == get(/databases/$(database)/documents/posts/$(postId)).data.commentsCount - 1;
+      }
+    }
+  }
+}

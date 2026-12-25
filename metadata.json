@@ -1,0 +1,6 @@
+{
+  "name": "SSC Success Point Family",
+  "description": "ক্লাস ৬ থেকে ১০ এবং এসএসসি পরীক্ষার্থীদের জন্য একটি সম্পূর্ণ স্টাডি কমিউনিটি প্ল্যাটফর্ম—গুগল লগইন, রিয়েল-টাইম গ্রুপ চ্যাট, সাজেশন ও নোটস হাব, এআই টিউটর, ডেইলি কুইজ ও স্টাডি টুলসসহ।",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

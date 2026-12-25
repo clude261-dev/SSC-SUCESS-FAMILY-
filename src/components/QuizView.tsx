@@ -1,0 +1,658 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowRight,
+  CheckCircle2,
+  Clock,
+  History,
+  RotateCcw,
+  Trophy,
+  XCircle,
+} from 'lucide-react';
+import {
+  collection,
+  doc,
+  getDocs,
+  increment,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import {
+  ASSETS,
+  CLASS_LABELS_BN,
+  DEFAULT_SUBJECT,
+  STUDENT_CLASSES,
+  SUBJECTS,
+  formatTimestampBn,
+} from '../lib/constants';
+import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import {
+  FIELD_LIMITS,
+  QuizQuestion,
+  QuizResult,
+  StudentClass,
+  UserProfile,
+  generateSafeId,
+} from '../types';
+import { useAuth } from './AuthContext';
+import { SafeImage } from './SafeImage';
+
+export function QuizView() {
+  const { user, profile, authReady, refreshProfile } = useAuth();
+
+  // Setup config
+  const [studentClass, setStudentClass] = useState<StudentClass>(profile?.studentClass || 'Class 10');
+  const [subject, setSubject] = useState(DEFAULT_SUBJECT);
+  const [topic, setTopic] = useState('গুরুত্বপূর্ণ অধ্যায়সমূহ');
+  const [language, setLanguage] = useState<'Bangla' | 'English'>('Bangla');
+  const [questionCount, setQuestionCount] = useState(5);
+  const [timerSeconds, setTimerSeconds] = useState<number>(30); // 0 = no limit
+
+  // Quiz state
+  const [phase, setPhase] = useState<'setup' | 'playing' | 'summary'>('setup');
+  const [generating, setGenerating] = useState(false);
+  const [questions, setQuestions] = useState<QuizQuestion[]>([]);
+  const [currentIdx, setCurrentIdx] = useState(0);
+  const [selectedOption, setSelectedOption] = useState<number | null>(null);
+  const [answers, setAnswers] = useState<Array<number | null>>([]);
+  const [timeLeft, setTimeLeft] = useState<number>(30);
+  const [score, setScore] = useState(0);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [savedPointsNote, setSavedPointsNote] = useState('');
+
+  // Leaderboard & History
+  const [leaderboard, setLeaderboard] = useState<UserProfile[]>([]);
+  const [myHistory, setMyHistory] = useState<QuizResult[]>([]);
+  const [loadingBoard, setLoadingBoard] = useState(false);
+
+  useEffect(() => {
+    if (!authReady || !user) {
+      setLeaderboard([]);
+      setMyHistory([]);
+      return;
+    }
+    let cancelled = false;
+    async function loadBoardAndHistory() {
+      setLoadingBoard(true);
+      try {
+        const [boardSnap, histSnap] = await Promise.all([
+          getDocs(query(collection(db, 'users'), where('visibility', '==', 'group'), limit(30))),
+          getDocs(
+            query(
+              collection(db, 'quizResults'),
+              where('visibility', '==', 'group'),
+              where('userId', '==', user!.uid),
+              limit(8)
+            )
+          ),
+        ]);
+        if (cancelled) return;
+        const list = boardSnap.docs.map((d) => d.data() as UserProfile);
+        list.sort((a, b) => (b.points || 0) - (a.points || 0));
+        setLeaderboard(list.slice(0, 12));
+
+        const hist = histSnap.docs.map((d) => d.data() as QuizResult);
+        hist.sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+        setMyHistory(hist);
+      } catch (error) {
+        console.error('Leaderboard load error:', error);
+      } finally {
+        if (!cancelled) setLoadingBoard(false);
+      }
+    }
+    void loadBoardAndHistory();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user, phase]);
+
+  // Countdown timer per question during active quiz
+  useEffect(() => {
+    if (phase !== 'playing' || timerSeconds === 0 || selectedOption !== null) return;
+    const id = window.setInterval(() => {
+      setTimeLeft((prev) => {
+        if (prev <= 1) {
+          setSelectedOption(-1); // Timed out
+          setAnswers((arr) => {
+            const next = [...arr];
+            next[currentIdx] = -1;
+            return next;
+          });
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [phase, timerSeconds, selectedOption, currentIdx]);
+
+  async function startQuiz(e: React.FormEvent) {
+    e.preventDefault();
+    setGenerating(true);
+    setErrorMsg('');
+    setSavedPointsNote('');
+
+    try {
+      const response = await fetch('/api/ai/quiz', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          studentClass: CLASS_LABELS_BN[studentClass] || studentClass,
+          subject,
+          topic: topic.trim() || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
+          language,
+          count: questionCount,
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data?.questions) || data.questions.length === 0) {
+        setErrorMsg(data?.error || 'কুইজ তৈরি করা যায়নি। আবার চেষ্টা করো।');
+        return;
+      }
+      setQuestions(data.questions);
+      setCurrentIdx(0);
+      setSelectedOption(null);
+      setAnswers(new Array(data.questions.length).fill(null));
+      setTimeLeft(timerSeconds);
+      setScore(0);
+      setPhase('playing');
+    } catch {
+      setErrorMsg('সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
+    } finally {
+      setGenerating(false);
+    }
+  }
+
+  function handleSelectOption(idx: number) {
+    if (selectedOption !== null) return;
+    setSelectedOption(idx);
+    setAnswers((arr) => {
+      const next = [...arr];
+      next[currentIdx] = idx;
+      return next;
+    });
+    if (idx === questions[currentIdx].correctIndex) {
+      setScore((prev) => prev + 1);
+    }
+  }
+
+  async function handleNext() {
+    if (currentIdx < questions.length - 1) {
+      setCurrentIdx((prev) => prev + 1);
+      setSelectedOption(null);
+      setTimeLeft(timerSeconds);
+      return;
+    }
+
+    // Quiz finished! Save to Firestore if signed in
+    setPhase('summary');
+    const pointsEarned = score * 10;
+    if (user && profile) {
+      const resultId = generateSafeId('quiz');
+      try {
+        await setDoc(doc(db, 'quizResults', resultId), {
+          id: resultId,
+          userId: user.uid,
+          userName: (profile.displayName || user.displayName || 'Student').slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
+          studentClass: CLASS_LABELS_BN[profile.studentClass || 'Class 10'] || '১০ম শ্রেণি',
+          subject: subject.slice(0, FIELD_LIMITS.SUBJECT_MAX),
+          score,
+          totalQuestions: questions.length,
+          pointsEarned,
+          visibility: 'group',
+          createdAt: serverTimestamp(),
+        });
+
+        await updateDoc(doc(db, 'users', user.uid), {
+          points: increment(pointsEarned),
+          quizzesCompleted: increment(1),
+          updatedAt: serverTimestamp(),
+        });
+
+        await refreshProfile();
+        setSavedPointsNote(`তোমার অ্যাকাউন্টে +${pointsEarned} পয়েন্ট যোগ হয়েছে!`);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.WRITE, `quizResults/${resultId}`);
+      }
+    }
+  }
+
+  const currentQuestion = questions[currentIdx];
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Main Quiz Arena */}
+        <section className="lg:col-span-8 space-y-6">
+          {phase === 'setup' && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+              <div className="h-44 overflow-hidden bg-slate-100 dark:bg-slate-800 relative">
+                <SafeImage
+                  src={ASSETS.quizArena}
+                  alt="ডেইলি MCQ কুইজ এরিনা"
+                  fallbackTitle="MCQ কুইজ এরিনা"
+                  className="h-full w-full object-cover"
+                />
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-slate-950/20 to-transparent" />
+                <div className="absolute bottom-5 left-6 right-6 text-white">
+                  <p className="text-xs font-medium text-amber-200">
+                    প্রতিটি সঠিক উত্তরে +১০ পয়েন্ট
+                  </p>
+                  <h1 className="font-display text-2xl sm:text-3xl font-bold mt-1">
+                    ডেইলি MCQ কুইজ চ্যালেঞ্জ
+                  </h1>
+                </div>
+              </div>
+
+              <form onSubmit={startQuiz} className="p-6 space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                      শ্রেণি
+                    </label>
+                    <select
+                      value={studentClass}
+                      onChange={(e) => setStudentClass(e.target.value as StudentClass)}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                    >
+                      {STUDENT_CLASSES.map((c) => (
+                        <option key={c} value={c}>
+                          {CLASS_LABELS_BN[c]}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                      বিষয়
+                    </label>
+                    <select
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                    >
+                      {SUBJECTS.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                    নির্দিষ্ট অধ্যায় বা টপিক
+                  </label>
+                  <input
+                    type="text"
+                    value={topic}
+                    onChange={(e) => setTopic(e.target.value)}
+                    placeholder="যেমন: অধ্যায় ৯ ত্রিকোণমিতি অথবা গতির সমীকরণ"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                      প্রশ্নের ভাষা
+                    </label>
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setLanguage('Bangla')}
+                        className={`flex-1 rounded-md py-2 text-xs font-semibold cursor-pointer ${
+                          language === 'Bangla'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        বাংলা
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLanguage('English')}
+                        className={`flex-1 rounded-md py-2 text-xs font-semibold cursor-pointer ${
+                          language === 'English'
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        English
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+                      প্রশ্ন সংখ্যা: <span className="font-mono-num">{questionCount}</span>
+                    </label>
+                    <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+                      {[5, 7, 10].map((n) => (
+                        <button
+                          key={n}
+                          type="button"
+                          onClick={() => setQuestionCount(n)}
+                          className={`flex-1 rounded-md py-2 text-xs font-semibold font-mono-num cursor-pointer ${
+                            questionCount === n
+                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400'
+                          }`}
+                        >
+                          {n}টি
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                    <Clock className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                    প্রতি প্রশ্নের সময়
+                  </label>
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+                    {[
+                      { val: 20, label: '২০ সে.' },
+                      { val: 30, label: '৩০ সে.' },
+                      { val: 0, label: 'সময়সীমা নেই' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.val}
+                        type="button"
+                        onClick={() => setTimerSeconds(opt.val)}
+                        className={`flex-1 rounded-md py-2 text-xs font-semibold cursor-pointer ${
+                          timerSeconds === opt.val
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {errorMsg && (
+                  <p className="text-sm font-medium text-rose-700 dark:text-rose-400">{errorMsg}</p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={generating}
+                  className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-6 py-3 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  {generating ? 'কুইজ প্রশ্ন তৈরি হচ্ছে...' : 'কুইজ শুরু করো'}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
+            </div>
+          )}
+
+          {phase === 'playing' && currentQuestion && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-6">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400 gap-2">
+                <span>
+                  প্রশ্ন <span className="font-mono-num">{currentIdx + 1}</span> /{' '}
+                  <span className="font-mono-num">{questions.length}</span>
+                </span>
+                {timerSeconds > 0 && (
+                  <span
+                    className={`inline-flex items-center gap-1 font-mono-num font-bold ${
+                      timeLeft <= 8 && selectedOption === null
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-amber-700 dark:text-amber-400'
+                    }`}
+                  >
+                    <Clock className="h-3.5 w-3.5" />
+                    {selectedOption === -1 ? 'সময় শেষ!' : `${timeLeft} সে.`}
+                  </span>
+                )}
+                <span>
+                  সঠিক উত্তর: <span className="font-mono-num text-teal-700 dark:text-teal-400">{score}</span>
+                </span>
+              </div>
+
+              <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-teal-700 transition-all duration-300"
+                  style={{ width: `${((currentIdx + 1) / questions.length) * 100}%` }}
+                />
+              </div>
+
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-50 leading-relaxed">
+                {currentQuestion.question}
+              </h2>
+
+              <div className="space-y-3">
+                {currentQuestion.options.map((opt, idx) => {
+                  const isAnswered = selectedOption !== null;
+                  const isCorrect = idx === currentQuestion.correctIndex;
+                  const isChosen = idx === selectedOption;
+
+                  let style =
+                    'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 hover:border-teal-600';
+                  if (isAnswered) {
+                    if (isCorrect) {
+                      style =
+                        'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-950 dark:text-emerald-100';
+                    } else if (isChosen) {
+                      style =
+                        'border-rose-600 bg-rose-50 dark:bg-rose-950/50 text-rose-950 dark:text-rose-100';
+                    } else {
+                      style = 'border-slate-200 dark:border-slate-800 opacity-60';
+                    }
+                  }
+
+                  return (
+                    <button
+                      key={`${currentIdx}-${idx}`}
+                      type="button"
+                      disabled={isAnswered}
+                      onClick={() => handleSelectOption(idx)}
+                      className={`w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3.5 text-left text-sm font-medium transition-colors cursor-pointer disabled:cursor-default ${style}`}
+                    >
+                      <span>{opt}</span>
+                      {isAnswered && isCorrect && (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                          <CheckCircle2 className="h-4 w-4" />
+                          সঠিক
+                        </span>
+                      )}
+                      {isAnswered && isChosen && !isCorrect && (
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 dark:text-rose-400 shrink-0">
+                          <XCircle className="h-4 w-4" />
+                          ভুল
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {selectedOption !== null && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-4 space-y-1.5">
+                  <p className="text-xs font-bold text-teal-800 dark:text-teal-300">ব্যাখ্যা</p>
+                  <p className="text-sm text-slate-700 dark:text-slate-200 leading-relaxed">
+                    {currentQuestion.explanation}
+                  </p>
+                </div>
+              )}
+
+              <div className="flex justify-end pt-2">
+                <button
+                  type="button"
+                  disabled={selectedOption === null}
+                  onClick={() => void handleNext()}
+                  className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-40 cursor-pointer"
+                >
+                  {currentIdx < questions.length - 1 ? 'পরবর্তী প্রশ্ন' : 'ফলাফল দেখো'}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {phase === 'summary' && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-5">
+              <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-400">
+                <Trophy className="h-8 w-8" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
+                  দারুণ খেলেছো!
+                </h2>
+                <p className="text-sm text-slate-600 dark:text-slate-300">
+                  {subject} · {topic}
+                </p>
+              </div>
+
+              <p className="font-mono-num text-5xl font-bold text-teal-700 dark:text-teal-400">
+                {score} / {questions.length}
+              </p>
+
+              <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                {savedPointsNote ||
+                  (user
+                    ? `অর্জিত পয়েন্ট: +${score * 10}`
+                    : 'পয়েন্ট লিডারবোর্ডে সেভ করতে গুগল দিয়ে লগইন করো!')}
+              </p>
+
+              <button
+                type="button"
+                onClick={() => setPhase('setup')}
+                className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-6 py-3 text-sm font-semibold text-white hover:bg-teal-800 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" />
+                আরেকটি কুইজ খেলো
+              </button>
+
+              {/* Full Answer Review List */}
+              {questions.length > 0 && (
+                <div className="mt-6 pt-6 border-t border-slate-200 dark:border-slate-800 text-left space-y-3">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    সব প্রশ্ন ও সঠিক উত্তরের রিভিউ
+                  </h3>
+                  <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                    {questions.map((q, idx) => {
+                      const picked = answers[idx];
+                      const ok = picked === q.correctIndex;
+                      return (
+                        <div
+                          key={idx}
+                          className={`rounded-lg border p-3.5 text-xs space-y-1.5 ${
+                            ok
+                              ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/30'
+                              : 'border-rose-200 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/30'
+                          }`}
+                        >
+                          <p className="font-bold text-slate-900 dark:text-slate-100">
+                            {idx + 1}. {q.question}
+                          </p>
+                          <p className="text-emerald-800 dark:text-emerald-300 font-semibold">
+                            সঠিক উত্তর: {q.options[q.correctIndex]}
+                          </p>
+                          {!ok && (
+                            <p className="text-rose-700 dark:text-rose-400">
+                              তোমার উত্তর: {picked === -1 || picked === null ? 'সময় শেষ / উত্তর দাওনি' : q.options[picked]}
+                            </p>
+                          )}
+                          <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {q.explanation}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Live Leaderboard Sidebar */}
+        <aside className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Trophy className="h-5 w-5 text-amber-700 dark:text-amber-400" />
+              গ্রুপ লিডারবোর্ড
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              সর্বোচ্চ কুইজ পয়েন্টধারী সদস্যরা
+            </p>
+          </div>
+
+          {!user ? (
+            <p className="py-6 text-sm text-slate-500 dark:text-slate-400">
+              সদস্যদের লাইভ র‍্যাংকিং দেখতে গুগল দিয়ে লগইন করো।
+            </p>
+          ) : loadingBoard ? (
+            <p className="py-6 text-sm text-slate-500">লিডারবোর্ড লোড হচ্ছে...</p>
+          ) : leaderboard.length === 0 ? (
+            <p className="py-6 text-sm text-slate-500">এখনো কোনো পয়েন্ট জমা হয়নি।</p>
+          ) : (
+            <div className="divide-y divide-slate-200 dark:divide-slate-800">
+              {leaderboard.map((m, idx) => (
+                <div
+                  key={m.uid}
+                  className="py-3 flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className={`font-mono-num w-6 text-sm font-bold shrink-0 ${
+                        idx === 0
+                          ? 'text-amber-700 dark:text-amber-400'
+                          : 'text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      #{idx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {m.displayName}
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {CLASS_LABELS_BN[m.studentClass] || m.studentClass} ·{' '}
+                        <span className="font-mono-num">{m.quizzesCompleted}</span> কুইজ
+                      </p>
+                    </div>
+                  </div>
+                  <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400 shrink-0">
+                    {m.points}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {user && myHistory.length > 0 && (
+            <div className="pt-5 border-t border-slate-200 dark:border-slate-800 space-y-3">
+              <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <History className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                আমার সাম্প্রতিক কুইজ
+              </h3>
+              <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                {myHistory.slice(0, 5).map((h) => (
+                  <div key={h.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-800 dark:text-slate-200 truncate">{h.subject}</p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">{formatTimestampBn(h.createdAt)}</p>
+                    </div>
+                    <span className="font-mono-num font-bold text-teal-700 dark:text-teal-400 shrink-0">
+                      {h.score}/{h.totalQuestions}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
