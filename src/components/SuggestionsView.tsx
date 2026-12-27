@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Download,
+  Edit3,
   ExternalLink,
   FileText,
   Headphones,
@@ -100,6 +101,11 @@ export function SuggestionsView() {
   const [replaceUploadPct, setReplaceUploadPct] = useState(0);
   const [updatingSubject, setUpdatingSubject] = useState(false);
   const [subjectSavedToast, setSubjectSavedToast] = useState(false);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [editTitleInput, setEditTitleInput] = useState('');
+  const [editDescInput, setEditDescInput] = useState('');
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [detailsError, setDetailsError] = useState('');
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Create Modal
@@ -140,6 +146,10 @@ export function SuggestionsView() {
     setReplacePdfInput('');
     setReplacePdfError('');
     setSubjectSavedToast(false);
+    setEditingDetails(false);
+    setEditTitleInput(selected?.title || '');
+    setEditDescInput(selected?.content || '');
+    setDetailsError('');
   }, [selected?.id, selected?.pdfUrl]);
 
   useEffect(() => {
@@ -455,6 +465,46 @@ export function SuggestionsView() {
     }
   }
 
+  async function handleSaveDetails(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user || !selected) return;
+    if (selected.authorId !== user.uid && !isAdmin) return;
+    const cleanTitle = editTitleInput.trim().slice(0, FIELD_LIMITS.SUGGESTION_TITLE_MAX);
+    const cleanDesc = editDescInput.trim().slice(0, FIELD_LIMITS.SUGGESTION_CONTENT_MAX);
+    if (cleanTitle.length < FIELD_LIMITS.SUGGESTION_TITLE_MIN) {
+      setDetailsError('শিরোনাম অন্তত ৩ অক্ষরের হতে হবে।');
+      return;
+    }
+    const hasAttach = Boolean(selected.pdfUrl || selected.imageUrl || selected.videoUrl || selected.extraLink);
+    if (!hasAttach && !cleanDesc) {
+      setDetailsError('বিবরণ লিখো অথবা কোনো ফাইল সংযুক্ত রাখো।');
+      return;
+    }
+    setSavingDetails(true);
+    setDetailsError('');
+    try {
+      await updateDoc(doc(db, 'suggestions', selected.id), {
+        title: cleanTitle,
+        content: cleanDesc,
+        updatedAt: serverTimestamp(),
+      });
+      setSuggestions((prev) =>
+        prev.map((s) =>
+          s.id === selected.id ? { ...s, title: cleanTitle, content: cleanDesc } : s
+        )
+      );
+      setSelected((prev) =>
+        prev ? { ...prev, title: cleanTitle, content: cleanDesc } : prev
+      );
+      setEditingDetails(false);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `suggestions/${selected.id}`);
+      setDetailsError('আপডেট করা যায়নি। আবার চেষ্টা করো।');
+    } finally {
+      setSavingDetails(false);
+    }
+  }
+
   async function uploadAndAssignFile(file: File, forceKind?: 'image' | 'video' | 'file') {
     const detected = forceKind === 'image' || forceKind === 'video' ? forceKind : detectFileKind(file);
     const folder =
@@ -673,13 +723,13 @@ export function SuggestionsView() {
       <section className="grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden items-stretch">
         <div className="lg:col-span-7 p-4 sm:p-8 flex flex-col justify-center space-y-4">
           <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-            SSC Success Point Family · নোটস, PDF ও মিডিয়া লাইব্রেরি
+            SSC Success Point Family · সাজেশন, PDF ও স্টাডি লাইব্রেরি
           </p>
           <h1 className="font-display text-2xl sm:text-4xl font-bold text-slate-900 dark:text-slate-50 leading-tight">
-            সাজেশন, PDF, ছবি ও শর্ট নোটস হাব
+            সাজেশন, PDF, ছবি ও বিবরণ হাব
           </h1>
           <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-            প্রতিটি বিষয়ের সাজেশন, PDF বই/শিট, হাতে লেখা নোটের ছবি, ভিডিও ক্লাস ও সূত্রাবলি একসাথে দেখো এবং পছন্দের নোটস সেভ করে রাখো।
+            প্রতিটি বিষয়ের পূর্ণাঙ্গ সাজেশন, বিস্তারিত বিবরণ, PDF বই/শিট, হাতে লেখা খাতার ছবি, ভিডিও ক্লাস ও সূত্রাবলি একসাথে দেখো এবং পছন্দের সাজেশন সেভ করে রাখো।
           </p>
           <div className="pt-1">
             {user ? (
@@ -689,7 +739,7 @@ export function SuggestionsView() {
                 className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 transition-colors cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
-                {isAdmin ? 'নতুন সাজেশন / PDF / ছবি যোগ করো' : 'আমার ব্যক্তিগত নোট যোগ করো'}
+                {isAdmin ? 'নতুন সাজেশন / PDF / ছবি যোগ করো' : 'আমার ব্যক্তিগত সাজেশন যোগ করো'}
               </button>
             ) : (
               <button
@@ -698,7 +748,7 @@ export function SuggestionsView() {
                 className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 transition-colors cursor-pointer"
               >
                 <LogIn className="h-4 w-4" />
-                সব নোটস ও PDF দেখতে লগইন করো
+                সব সাজেশন ও PDF দেখতে লগইন করো
               </button>
             )}
           </div>
@@ -707,7 +757,7 @@ export function SuggestionsView() {
           <SafeImage
             src={ASSETS.suggestionsLibrary}
             alt="সাজেশন ও গণিতের নোটবুক"
-            fallbackTitle="নোটস ও PDF লাইব্রেরি"
+            fallbackTitle="সাজেশন ও PDF লাইব্রেরি"
             className="h-full w-full object-cover"
           />
         </div>
@@ -807,7 +857,7 @@ export function SuggestionsView() {
 
           {/* Suggestions Grid */}
           {loading ? (
-            <p className="py-12 text-center text-sm text-slate-500">নোটস লোড হচ্ছে...</p>
+            <p className="py-12 text-center text-sm text-slate-500">সাজেশন লোড হচ্ছে...</p>
           ) : filtered.length === 0 ? (
             <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center space-y-3">
               <p className="font-bold text-slate-900 dark:text-slate-100">
@@ -1005,6 +1055,19 @@ export function SuggestionsView() {
                         </option>
                       ))}
                     </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditTitleInput(selected.title);
+                        setEditDescInput(selected.content);
+                        setDetailsError('');
+                        setEditingDetails((v) => !v);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-teal-300 dark:border-teal-700 bg-teal-50 dark:bg-teal-950/50 px-2.5 py-1 text-[11px] font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-100 cursor-pointer"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      {editingDetails ? 'বন্ধ করো' : 'বিবরণ লিখো / এডিট'}
+                    </button>
                     {subjectSavedToast && (
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 dark:text-teal-400">
                         <Check className="h-3 w-3" /> আপডেট হয়েছে
@@ -1220,12 +1283,67 @@ export function SuggestionsView() {
                 </div>
               ) : null}
 
-              {/* Main Markdown Prose */}
-              {selected.content.trim() && (
-                <div className="study-prose text-slate-800 dark:text-slate-100">
-                  <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.content}</ReactMarkdown>
+              {/* Main Description / Prose (editable inline by author/admin) */}
+              {editingDetails && (selected.authorId === user?.uid || isAdmin) ? (
+                <form
+                  onSubmit={handleSaveDetails}
+                  className="rounded-xl border border-teal-200 dark:border-teal-800/70 bg-teal-50/50 dark:bg-teal-950/30 p-3.5 sm:p-4 space-y-3"
+                >
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      শিরোনাম
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={FIELD_LIMITS.SUGGESTION_TITLE_MAX}
+                      value={editTitleInput}
+                      onChange={(e) => setEditTitleInput(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      বিস্তারিত বিবরণ (Description)
+                    </label>
+                    <textarea
+                      rows={4}
+                      maxLength={FIELD_LIMITS.SUGGESTION_CONTENT_MAX}
+                      value={editDescInput}
+                      onChange={(e) => setEditDescInput(e.target.value)}
+                      placeholder="এই সাজেশন বা PDF-এ কী কী আছে, কীভাবে পড়লে বেশি কাজে লাগবে — এখানে সুন্দর করে লেখো..."
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-sm leading-relaxed focus:border-teal-600 focus:outline-none"
+                    />
+                  </div>
+                  {detailsError && (
+                    <p className="text-xs font-medium text-rose-700 dark:text-rose-400">{detailsError}</p>
+                  )}
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingDetails(false)}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer"
+                    >
+                      বাতিল
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingDetails}
+                      className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 cursor-pointer"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      {savingDetails ? 'সেভ হচ্ছে...' : 'পরিবর্তন সেভ করো'}
+                    </button>
+                  </div>
+                </form>
+              ) : selected.content.trim() ? (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-1.5">
+                  <p className="text-xs font-bold text-teal-800 dark:text-teal-300">বিবরণ</p>
+                  <div className="study-prose text-slate-800 dark:text-slate-100">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.content}</ReactMarkdown>
+                  </div>
                 </div>
-              )}
+              ) : null}
 
               {/* Extra Link */}
               {selected.extraLink && isSafeHttpUrl(selected.extraLink) && (
@@ -1621,8 +1739,11 @@ export function SuggestionsView() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                    বিস্তারিত সাজেশন / সূত্র / নোট {hasCreateAttachment ? '(ফাইল থাকলে ঐচ্ছিক)' : ''}
+                    বিস্তারিত বিবরণ (Description) {hasCreateAttachment ? '· ঐচ্ছিক' : ''}
                   </label>
+                  <span className="text-[11px] font-mono-num text-slate-400">
+                    {content.length}/{FIELD_LIMITS.SUGGESTION_CONTENT_MAX}
+                  </span>
                 </div>
                 <textarea
                   required={!hasCreateAttachment}
@@ -1630,9 +1751,12 @@ export function SuggestionsView() {
                   maxLength={FIELD_LIMITS.SUGGESTION_CONTENT_MAX}
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
-                  placeholder={hasCreateAttachment ? 'চাইলে ফাইলের সাথে কিছু কথা লিখো, অথবা সরাসরি সেভ করো...' : 'নোটের লেখা, সূত্র ও গুরুত্বপূর্ণ প্রশ্নগুলো লিখো...'}
+                  placeholder="এই সাজেশন বা PDF-এ কী কী টপিক আছে, কোন পরীক্ষার জন্য বেশি জরুরি বা কীভাবে পড়বে—সুন্দর করে বিস্তারিত লেখো..."
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm leading-relaxed focus:border-teal-600 focus:outline-none"
                 />
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  ভালো বিবরণ লিখলে অন্য শিক্ষার্থীরা সহজেই বুঝতে পারবে সাজেশনটি কোন টপিক বা সমস্যার জন্য।
+                </p>
               </div>
 
               {formError && (

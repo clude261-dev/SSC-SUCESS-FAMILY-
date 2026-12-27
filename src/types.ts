@@ -122,6 +122,12 @@ export interface ChannelTypingState {
   updatedAt?: { seconds?: number; toDate?: () => Date; toMillis?: () => number } | null;
 }
 
+export interface ExamAnswerFile {
+  url: string;
+  name: string;
+  kind: 'image' | 'pdf' | 'file';
+}
+
 export interface ExamItem {
   id: string;
   title: string;
@@ -132,6 +138,10 @@ export interface ExamItem {
   passPercent: number;
   questionCount: number;
   questionsJson: string;
+  examMode?: 'mcq' | 'written';
+  questionPaperUrl?: string;
+  questionPaperName?: string;
+  questionPaperType?: 'image' | 'pdf' | 'file' | '';
   status: 'live' | 'closed';
   submissionsCount: number;
   authorId: string;
@@ -139,6 +149,35 @@ export interface ExamItem {
   visibility: 'group';
   createdAt?: { seconds?: number; toDate?: () => Date } | null;
   updatedAt?: { seconds?: number; toDate?: () => Date } | null;
+}
+
+export interface ExamAttendanceRecord {
+  userId: string;
+  displayName: string;
+  username?: string;
+  photoURL?: string;
+  status: 'taking' | 'submitted';
+  startedAtMs: number;
+  deadlineMs: number;
+  updatedAt?: { seconds?: number; toDate?: () => Date } | null;
+}
+
+export interface ExamAiGradeItem {
+  questionLabel: string;
+  status: 'correct' | 'wrong' | 'partial' | 'unanswered';
+  studentAnswer: string;
+  expectedAnswer: string;
+  feedback: string;
+}
+
+export interface ExamAiReport {
+  totalMarks: number;
+  suggestedScore: number;
+  correctCount: number;
+  wrongCount: number;
+  partialCount: number;
+  summary: string;
+  items: ExamAiGradeItem[];
 }
 
 export interface ExamSubmission {
@@ -154,6 +193,11 @@ export interface ExamSubmission {
   passed: boolean;
   durationSeconds: number;
   answersJson?: string;
+  answerText?: string;
+  answerFilesJson?: string;
+  graded?: boolean;
+  teacherNote?: string;
+  aiReportJson?: string;
   createdAt?: { seconds?: number; toDate?: () => Date } | null;
 }
 

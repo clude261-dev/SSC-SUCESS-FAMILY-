@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookOpen,
   ClipboardCheck,
+  Clock,
   LogIn,
   Mail,
   MessageSquare,
@@ -15,6 +16,13 @@ import { isSafePhotoUrl } from '../lib/imageCompress';
 import { AppTab } from '../types';
 import { useAuth } from './AuthContext';
 
+export interface ActiveExamTimerBadge {
+  examId: string;
+  title: string;
+  secondsLeft: number;
+  totalSeconds: number;
+}
+
 interface HeaderProps {
   activeTab: AppTab;
   canGoBack: boolean;
@@ -22,6 +30,14 @@ interface HeaderProps {
   onSelectTab: (tab: AppTab) => void;
   onOpenProfile: (tab: 'profile' | 'settings') => void;
   onOpenOwnProfile?: () => void;
+  activeExamTimer?: ActiveExamTimerBadge | null;
+}
+
+function formatMiniClock(totalSec: number): string {
+  const s = Math.max(0, totalSec);
+  const mm = Math.floor(s / 60);
+  const ss = s % 60;
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
 export function Header({
@@ -31,6 +47,7 @@ export function Header({
   onSelectTab,
   onOpenProfile,
   onOpenOwnProfile,
+  activeExamTimer,
 }: HeaderProps) {
   const { user, profile, authReady, isAdmin, signInWithGoogle } = useAuth();
 
@@ -43,7 +60,7 @@ export function Header({
   }> = [
     { id: 'feed', label: 'ফিড', mobileLabel: 'ফিড', icon: Newspaper },
     { id: 'exam', label: 'এক্সাম হল', mobileLabel: 'এক্সাম', icon: ClipboardCheck },
-    { id: 'suggestions', label: 'নোটস', mobileLabel: 'নোটস', icon: BookOpen },
+    { id: 'suggestions', label: 'সাজেশন', mobileLabel: 'সাজেশন', icon: BookOpen },
     { id: 'chat', label: 'চ্যাট', mobileLabel: 'চ্যাট', icon: MessageSquare },
     { id: 'inbox', label: 'ইনবক্স', mobileLabel: 'ইনবক্স', icon: Mail },
     { id: 'quiz', label: 'কুইজ', mobileLabel: 'কুইজ', icon: Trophy },
@@ -54,15 +71,15 @@ export function Header({
 
   return (
     <>
-      <header className="sticky top-0 z-40 pt-safe border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-1.5 sm:gap-6 px-2 sm:px-6 lg:px-8">
+      <header className="sticky top-0 z-40 pt-safe border-b border-teal-200/70 dark:border-slate-800 bg-gradient-to-r from-teal-50/90 via-white to-emerald-50/80 dark:from-slate-900 dark:via-slate-900 dark:to-slate-900 backdrop-blur-md shadow-xs">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-1.5 sm:gap-6 px-2.5 sm:px-6 lg:px-8">
           {/* Zone 1: Compact app Back button (on sub-pages) + single-line brand wordmark */}
-          <div className="flex items-center gap-1 sm:gap-2 min-w-0 flex-1 sm:flex-initial">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial">
             {canGoBack && (
               <button
                 type="button"
                 onClick={onGoBack}
-                className="inline-flex h-9 w-9 sm:h-9 sm:w-auto items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 sm:px-2.5 sm:py-1.5 gap-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 active:scale-95 transition-all cursor-pointer shrink-0"
+                className="inline-flex h-9 w-9 sm:h-9 sm:w-auto items-center justify-center rounded-xl border border-teal-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 sm:px-2.5 sm:py-1.5 gap-1 text-xs font-semibold text-teal-800 dark:text-slate-200 hover:border-teal-600 hover:bg-teal-50 dark:hover:text-teal-400 active:scale-95 transition-all cursor-pointer shrink-0 shadow-2xs"
                 title="আগের পেজে ফিরে যাও"
                 aria-label="পিছনে যাও"
               >
@@ -73,7 +90,7 @@ export function Header({
             <button
               type="button"
               onClick={() => onSelectTab('home')}
-              className="font-display text-[13px] min-[390px]:text-[15px] sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink min-w-0 hover:text-teal-700 dark:hover:text-teal-400 transition-colors cursor-pointer truncate max-w-full sm:max-w-none text-left"
+              className="font-display text-[14px] min-[390px]:text-[15px] sm:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink min-w-0 hover:text-teal-700 dark:hover:text-teal-400 transition-colors cursor-pointer truncate max-w-full sm:max-w-none text-left"
             >
               SSC Success Point Family
             </button>
@@ -103,16 +120,35 @@ export function Header({
             })}
           </nav>
 
-          {/* Zone 3: Admin shield (if admin) + Settings gear + Avatar (opens Profile Page) */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Zone 3: Active exam compact timer + Admin shield + Settings gear + Avatar */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {activeExamTimer && (
+              <button
+                type="button"
+                onClick={() => onSelectTab('exam')}
+                title={`চলমান পরীক্ষা: ${activeExamTimer.title}`}
+                aria-label={`চলমান পরীক্ষার সময় বাকি ${formatMiniClock(activeExamTimer.secondsLeft)}`}
+                className={`inline-flex h-8 sm:h-9 items-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-3 text-[11px] sm:text-xs font-mono-num font-extrabold shadow-sm cursor-pointer active:scale-95 transition-all shrink-0 ${
+                  activeExamTimer.secondsLeft <= 60
+                    ? 'bg-rose-600 text-white animate-pulse'
+                    : activeExamTimer.secondsLeft <= 180
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-teal-700 text-white'
+                }`}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-white animate-ping shrink-0 hidden sm:inline-block" />
+                <Clock className="h-3.5 w-3.5 shrink-0" />
+                <span>{formatMiniClock(activeExamTimer.secondsLeft)}</span>
+              </button>
+            )}
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => onSelectTab('admin')}
-                className={`inline-flex h-9 w-9 items-center justify-center rounded-lg border active:scale-95 transition-all cursor-pointer shrink-0 ${
+                className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border active:scale-95 transition-all cursor-pointer shrink-0 shadow-2xs ${
                   activeTab === 'admin'
-                    ? 'border-teal-700 bg-teal-700 text-white'
-                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-teal-700 dark:text-teal-400 hover:border-teal-600'
+                    ? 'border-teal-700 bg-gradient-to-br from-teal-600 to-emerald-700 text-white'
+                    : 'border-teal-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-400 hover:border-teal-600'
                 }`}
                 title="অ্যাডমিন প্যানেল"
                 aria-label="অ্যাডমিন প্যানেল"
@@ -124,7 +160,7 @@ export function Header({
             <button
               type="button"
               onClick={() => onOpenProfile('settings')}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 active:scale-95 transition-all cursor-pointer shrink-0"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-teal-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-teal-600 hover:text-teal-700 dark:hover:text-teal-400 active:scale-95 transition-all cursor-pointer shrink-0 shadow-2xs"
               title="সেটিংস"
               aria-label="সেটিংস"
             >
@@ -132,7 +168,7 @@ export function Header({
             </button>
 
             {!authReady ? (
-              <div className="h-9 w-9 sm:w-20 rounded-lg bg-slate-100 dark:bg-slate-800" />
+              <div className="h-9 w-9 sm:w-20 rounded-xl bg-slate-100 dark:bg-slate-800" />
             ) : user ? (
               <button
                 type="button"
@@ -140,10 +176,10 @@ export function Header({
                   if (onOpenOwnProfile) onOpenOwnProfile();
                   else onSelectTab('profile');
                 }}
-                className={`flex h-9 items-center gap-2 rounded-lg border px-1.5 sm:px-2.5 text-sm font-semibold active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`flex h-9 items-center gap-2 rounded-xl border px-1.5 sm:px-2.5 text-sm font-semibold active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-2xs ${
                   activeTab === 'profile'
-                    ? 'border-teal-700 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200'
-                    : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500'
+                    ? 'border-teal-600 bg-teal-50 dark:bg-teal-950/50 text-teal-800 dark:text-teal-200'
+                    : 'border-teal-200/80 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500'
                 }`}
                 title="আমার প্রোফাইল খোলো"
                 aria-label="প্রোফাইল খোলো"
@@ -156,7 +192,7 @@ export function Header({
                     className="h-6 w-6 rounded-full object-cover shrink-0"
                   />
                 ) : (
-                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-teal-700 text-xs font-bold text-white shrink-0">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-teal-600 to-emerald-700 text-xs font-bold text-white shrink-0">
                     {(profile?.displayName || user.displayName || 'S').slice(0, 1).toUpperCase()}
                   </span>
                 )}
@@ -168,7 +204,7 @@ export function Header({
               <button
                 type="button"
                 onClick={() => void signInWithGoogle()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-teal-700 px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold text-white hover:bg-teal-800 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-700 px-3 sm:px-3.5 text-xs sm:text-sm font-semibold text-white hover:from-teal-700 hover:to-emerald-800 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
               >
                 <LogIn className="h-4 w-4" />
                 <span className="hidden sm:inline">গুগল লগইন</span>
@@ -179,9 +215,9 @@ export function Header({
         </div>
       </header>
 
-      {/* Mobile sticky top tab bar (placed under header so floating hosting badges never cover tabs) */}
+      {/* Mobile sticky top tab bar — larger, tactile, styled pill buttons */}
       <nav
-        className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 grid grid-cols-6 h-11 border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md md:hidden"
+        className="sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 grid grid-cols-6 gap-1 px-1.5 py-1.5 h-[64px] border-b border-teal-200/70 dark:border-slate-800 bg-slate-100/95 dark:bg-slate-950/95 backdrop-blur-md shadow-xs md:hidden"
         aria-label="মোবাইল নেভিগেশন"
       >
         {navItems.map((item) => {
@@ -192,16 +228,13 @@ export function Header({
               key={item.id}
               type="button"
               onClick={() => onSelectTab(item.id)}
-              className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-semibold active:scale-95 transition-all whitespace-nowrap cursor-pointer ${
+              className={`relative flex h-full min-w-0 flex-col items-center justify-center gap-1 rounded-xl border px-0.5 text-[10px] min-[390px]:text-[11px] font-bold active:scale-95 transition-all whitespace-nowrap cursor-pointer ${
                 isActive
-                  ? 'text-teal-700 dark:text-teal-400 bg-teal-50/50 dark:bg-teal-950/30'
-                  : 'text-slate-600 dark:text-slate-400'
+                  ? 'border-teal-600/80 bg-gradient-to-br from-teal-600 to-emerald-700 text-white shadow-sm shadow-teal-700/25'
+                  : 'border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900/90 text-slate-700 dark:text-slate-200 hover:border-teal-400 hover:text-teal-800 dark:hover:text-teal-300'
               }`}
             >
-              {isActive && (
-                <span className="absolute bottom-0 inset-x-1.5 h-0.5 rounded-t-full bg-teal-700 dark:bg-teal-400" />
-              )}
-              <Icon className="h-[16px] w-[16px] shrink-0" />
+              <Icon className="h-[18px] w-[18px] shrink-0" />
               <span className="leading-none truncate max-w-full">{item.mobileLabel}</span>
             </button>
           );

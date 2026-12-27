@@ -238,8 +238,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'id', 'title', 'description', 'subject', 'studentClass', 'durationMinutes',
-          'passPercent', 'questionCount', 'questionsJson', 'status',
-          'submissionsCount', 'authorId', 'authorName', 'visibility',
+          'passPercent', 'questionCount', 'questionsJson',
+          'examMode', 'questionPaperUrl', 'questionPaperName', 'questionPaperType',
+          'status', 'submissionsCount', 'authorId', 'authorName', 'visibility',
           'createdAt', 'updatedAt'
         ])
         && data.id is string && data.id == examId && isValidId(data.id)
@@ -249,8 +250,12 @@ service cloud.firestore {
         && data.studentClass in ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'SSC Batch', 'All Classes']
         && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 180
         && data.passPercent is int && data.passPercent >= 0 && data.passPercent <= 100
-        && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 50
+        && data.questionCount is int && data.questionCount >= 0 && data.questionCount <= 100
         && data.questionsJson is string && data.questionsJson.size() >= 2 && data.questionsJson.size() <= 40000
+        && (!('examMode' in data) || data.examMode in ['mcq', 'written'])
+        && isValidOptionalSafeUrl(data, 'questionPaperUrl', 1000)
+        && isValidOptionalString(data, 'questionPaperName', 140)
+        && (!('questionPaperType' in data) || data.questionPaperType in ['image', 'pdf', 'file', ''])
         && data.status in ['live', 'closed']
         && data.submissionsCount is int && data.submissionsCount >= 0 && data.submissionsCount <= 100000
         && data.authorId is string && isValidId(data.authorId)
@@ -268,7 +273,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'examId', 'userId', 'userName', 'userPhoto', 'studentClass',
           'score', 'totalQuestions', 'percentage', 'passed', 'durationSeconds',
-          'answersJson', 'createdAt'
+          'answersJson', 'answerText', 'answerFilesJson', 'graded', 'teacherNote',
+          'aiReportJson', 'createdAt'
         ])
         && data.id is string && data.id == userId && isValidId(data.id)
         && data.examId is string && data.examId == examId && isValidId(data.examId)
@@ -276,14 +282,37 @@ service cloud.firestore {
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
         && isValidOptionalPhotoUrl(data, 'userPhoto', 45000)
         && isValidOptionalString(data, 'studentClass', 40)
-        && data.score is int && data.score >= 0 && data.score <= 50
-        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 50
+        && data.score is int && data.score >= 0 && data.score <= 100
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 100
         && data.score <= data.totalQuestions
         && data.percentage is int && data.percentage >= 0 && data.percentage <= 100
         && data.passed is bool
         && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 18000
         && isValidOptionalString(data, 'answersJson', 4000)
+        && isValidOptionalString(data, 'answerText', 4000)
+        && isValidOptionalString(data, 'answerFilesJson', 8000)
+        && (!('graded' in data) || data.graded is bool)
+        && isValidOptionalString(data, 'teacherNote', 600)
+        && isValidOptionalString(data, 'aiReportJson', 12000)
         && data.createdAt is timestamp;
+    }
+
+    function isValidExamAttendance(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'displayName', 'status', 'startedAtMs', 'deadlineMs', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'displayName', 'username', 'photoURL', 'status',
+          'startedAtMs', 'deadlineMs', 'updatedAt'
+        ])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidOptionalString(data, 'username', 30)
+        && isValidOptionalPhotoUrl(data, 'photoURL', 45000)
+        && data.status in ['taking', 'submitted']
+        && data.startedAtMs is int && data.startedAtMs > 0
+        && data.deadlineMs is int && data.deadlineMs >= data.startedAtMs
+        && data.updatedAt is timestamp;
     }
 
     function isValidPrivateInfo(data, userId) {
@@ -419,10 +448,10 @@ service cloud.firestore {
         && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
         && isValidOptionalString(data, 'studentClass', 40)
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
-        && data.score is int && data.score >= 0 && data.score <= 20
-        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 20
+        && data.score is int && data.score >= 0 && data.score <= 30
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 30
         && data.score <= data.totalQuestions
-        && data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 200
+        && data.pointsEarned is int && data.pointsEarned >= 0 && data.pointsEarned <= 300
         && data.visibility == 'group'
         && data.createdAt is timestamp;
     }
@@ -569,7 +598,7 @@ service cloud.firestore {
               'points', 'quizzesCompleted', 'updatedAt'
             ])
             && incoming().points >= existing().points
-            && incoming().points <= existing().points + 200
+            && incoming().points <= existing().points + 300
             && incoming().quizzesCompleted == existing().quizzesCompleted + 1) ||
           // Tier 7: Atomic follower counter increment/decrement tied to /users/{userId}/followers/{request.auth.uid}
           (isActiveMember()
@@ -827,7 +856,9 @@ service cloud.firestore {
           (isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'title', 'description', 'subject', 'studentClass', 'durationMinutes',
-              'passPercent', 'questionCount', 'questionsJson', 'status', 'updatedAt'
+              'passPercent', 'questionCount', 'questionsJson',
+              'examMode', 'questionPaperUrl', 'questionPaperName', 'questionPaperType',
+              'status', 'updatedAt'
             ])) ||
           (existing().status == 'live'
             && incoming().diff(existing()).affectedKeys().hasOnly(['submissionsCount', 'updatedAt'])
@@ -847,13 +878,44 @@ service cloud.firestore {
           && isValidId(userId)
           && isOwner(userId)
           && isValidExamSubmission(incoming(), examId, userId)
+          && (!('graded' in incoming()) || incoming().graded == false)
+          && (!('teacherNote' in incoming()) || incoming().teacherNote == '')
+          && (!('aiReportJson' in incoming()) || incoming().aiReportJson == '')
           && incoming().createdAt == request.time
           && exists(/databases/$(database)/documents/exams/$(examId))
           && get(/databases/$(database)/documents/exams/$(examId)).data.status == 'live'
+          && (!('examMode' in get(/databases/$(database)/documents/exams/$(examId)).data) ||
+              get(/databases/$(database)/documents/exams/$(examId)).data.examMode != 'written' ||
+              (incoming().score == 0 && incoming().percentage == 0 && incoming().passed == false))
           && getAfter(/databases/$(database)/documents/exams/$(examId)).data.submissionsCount
              == get(/databases/$(database)/documents/exams/$(examId)).data.submissionsCount + 1;
 
-        allow update: if false;
+        allow update: if isAdmin()
+          && isValidId(examId)
+          && isValidId(userId)
+          && isValidExamSubmission(incoming(), examId, userId)
+          && incoming().id == existing().id
+          && incoming().examId == existing().examId
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'score', 'totalQuestions', 'percentage', 'passed', 'graded', 'teacherNote', 'aiReportJson'
+          ]);
+
+        allow delete: if isAdmin() && isValidId(examId) && isValidId(userId);
+      }
+
+      match /attendance/{userId} {
+        allow get, list: if isValidId(examId) && isSignedIn() && isActiveMember();
+
+        allow create, update: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(examId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidExamAttendance(incoming(), userId)
+          && incoming().updatedAt == request.time;
+
         allow delete: if isAdmin() && isValidId(examId) && isValidId(userId);
       }
     }

@@ -6,7 +6,6 @@ import {
   Circle,
   ClipboardCheck,
   Clock,
-  Mail,
   Megaphone,
   MessageSquare,
   Newspaper,
@@ -301,17 +300,17 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
             প্রস্তুতি হোক গোছানো, ফলাফল হোক অসাধারণ।
           </h1>
           <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-            প্রতিটি বিষয়ের রেডিমেড নোটস ও PDF, কমিউনিটি পোস্ট ফিড, বন্ধুদের সাথে @মেনশনসহ লাইভ আলোচনা এবং ডেইলি MCQ কুইজ—সাফল্যের পথে তোমার প্রতিদিনের সঙ্গী।
+            প্রতিটি বিষয়ের রেডিমেড সাজেশন ও PDF, কমিউনিটি পোস্ট ফিড, বন্ধুদের সাথে @মেনশনসহ লাইভ আলোচনা এবং ডেইলি MCQ কুইজ—সাফল্যের পথে তোমার প্রতিদিনের সঙ্গী।
           </p>
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
             {user ? (
               <button
                 type="button"
-                onClick={() => onSelectTab(isAdmin ? 'admin' : 'suggestions')}
+                onClick={() => onSelectTab(isAdmin ? 'admin' : 'chat')}
                 className="col-span-2 sm:col-auto inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 sm:px-6 py-2.5 sm:py-3 text-sm font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isAdmin ? <BookOpen className="h-4 w-4" /> : <MessageSquare className="h-4 w-4" />}
-                {isAdmin ? 'অ্যাডমিন প্যানেল খোলো' : 'নোটস ও সাজেশন দেখো'}
+                {isAdmin ? 'অ্যাডমিন প্যানেল খোলো' : 'গ্রুপ চ্যাট খোলো'}
               </button>
             ) : (
               <button
@@ -326,7 +325,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
             <button
               type="button"
               onClick={() => onSelectTab('exam')}
-              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-amber-600 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-amber-600 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-amber-900/20 hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ClipboardCheck className="h-4 w-4 shrink-0" />
               এক্সাম হল
@@ -334,25 +333,25 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
             <button
               type="button"
               onClick={() => onSelectTab('feed')}
-              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-blue-600 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-blue-900/20 hover:bg-blue-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Newspaper className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              <Newspaper className="h-4 w-4 shrink-0" />
               কমিউনিটি ফিড
             </button>
             <button
               type="button"
-              onClick={() => onSelectTab('inbox')}
-              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onSelectTab('suggestions')}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-emerald-600 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-emerald-900/20 hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Mail className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
-              ইনবক্স
+              <BookOpen className="h-4 w-4 shrink-0" />
+              সাজেশন
             </button>
             <button
               type="button"
               onClick={() => onSelectTab('quiz')}
-              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-violet-600 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-violet-900/20 hover:bg-violet-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Trophy className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              <Trophy className="h-4 w-4 shrink-0" />
               MCQ কুইজ খেলো
             </button>
           </div>
@@ -369,7 +368,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
             <div className="absolute inset-0 bg-gradient-to-t from-slate-950/65 via-transparent to-transparent" />
             <div className="absolute bottom-5 left-5 right-5 text-white">
               <p className="text-xs font-medium text-teal-100">
-                নোটস · আলোচনা · কুইজ · ফোকাস
+                সাজেশন · আলোচনা · কুইজ · ফোকাস
               </p>
               <p className="text-lg font-bold mt-0.5">
                 SSC Success Point Family
@@ -709,8 +708,8 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
             <div className="h-44 overflow-hidden bg-slate-100 dark:bg-slate-800">
               <SafeImage
                 src={ASSETS.suggestionsLibrary}
-                alt="সাজেশন ও নোটস লাইব্রেরি"
-                fallbackTitle="সাজেশন ও নোটস"
+                alt="সাজেশন লাইব্রেরি"
+                fallbackTitle="সাজেশন হাব"
                 className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
               />
             </div>
@@ -720,7 +719,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
               </p>
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <BookOpen className="h-4 w-4 shrink-0" />
-                সাজেশন ও নোটস হাব
+                সাজেশন হাব
               </h3>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                 গ্রুপের সব ফাইনাল সাজেশন, সূত্রাবলি, মডেল টেস্ট ও গুরুত্বপূর্ণ CQ/MCQ একসাথে খুঁজো ও শেয়ার করো।
@@ -792,7 +791,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
             {user && recentSuggestions.length > 0
-              ? 'সর্বশেষ প্রকাশিত সাজেশন ও নোটস'
+              ? 'সর্বশেষ প্রকাশিত সাজেশন'
               : 'জনপ্রিয় সাজেশন ও সূত্রাবলি'}
           </h2>
           <button

@@ -739,7 +739,7 @@ export function getOfflineQuizQuestions(
   language: 'Bangla' | 'English',
   count: number
 ): QuizQuestion[] {
-  const targetCount = Math.min(Math.max(Number(count) || 5, 3), 10);
+  const targetCount = Math.min(Math.max(Math.round(Number(count) || 10), 1), 30);
   const matching = shuffle(QUIZ_BANK.filter((item) => item.subjects.includes(subject)));
   const others = shuffle(QUIZ_BANK.filter((item) => !item.subjects.includes(subject)));
 

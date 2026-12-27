@@ -6,7 +6,7 @@ import { ChatView } from './components/ChatView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ExamHallView } from './components/ExamHallView';
 import { FeedView } from './components/FeedView';
-import { Header } from './components/Header';
+import { Header, ActiveExamTimerBadge } from './components/Header';
 import { HomeView } from './components/HomeView';
 import { InboxView } from './components/InboxView';
 import { LoginGate } from './components/LoginGate';
@@ -28,6 +28,7 @@ function AppShell() {
   const [profileInitialTab, setProfileInitialTab] = useState<'profile' | 'settings'>('profile');
   const [viewingProfileUid, setViewingProfileUid] = useState<string | null>(null);
   const [dmPeerUid, setDmPeerUid] = useState<string | null>(null);
+  const [activeExamTimer, setActiveExamTimer] = useState<ActiveExamTimerBadge | null>(null);
 
   // Persistent user preferences / Settings
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('ssc_theme') === 'dark');
@@ -175,6 +176,7 @@ function AppShell() {
         onSelectTab={navigateTo}
         onOpenProfile={openProfileOrSettings}
         onOpenOwnProfile={() => user && openMemberProfile(user.uid)}
+        activeExamTimer={activeExamTimer}
       />
 
       {authError && (
@@ -213,6 +215,7 @@ function AppShell() {
           <ExamHallView
             onOpenPracticeQuiz={() => navigateTo('quiz')}
             onSelectProfile={openMemberProfile}
+            onActiveTimerChange={setActiveExamTimer}
           />
         )}
         {activeTab === 'profile' && (
@@ -255,7 +258,7 @@ function AppShell() {
                 onClick={() => navigateTo('suggestions')}
                 className="hover:text-teal-700 dark:hover:text-teal-400 cursor-pointer"
               >
-                নোটস ও সাজেশন
+                সাজেশন
               </button>
               <button
                 type="button"

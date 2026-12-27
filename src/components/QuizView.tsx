@@ -49,8 +49,10 @@ export function QuizView() {
   const [subject, setSubject] = useState(DEFAULT_SUBJECT);
   const [topic, setTopic] = useState('গুরুত্বপূর্ণ অধ্যায়সমূহ');
   const [language, setLanguage] = useState<'Bangla' | 'English'>('Bangla');
-  const [questionCount, setQuestionCount] = useState(5);
-  const [timerSeconds, setTimerSeconds] = useState<number>(30); // 0 = no limit
+  const [questionCount, setQuestionCount] = useState(10);
+  const [customCountInput, setCustomCountInput] = useState('10');
+  const [timerMinutes, setTimerMinutes] = useState<number>(10); // 0 = no limit
+  const [customMinutesInput, setCustomMinutesInput] = useState('10');
 
   // Quiz state
   const [phase, setPhase] = useState<'setup' | 'playing' | 'summary'>('setup');
@@ -59,10 +61,12 @@ export function QuizView() {
   const [currentIdx, setCurrentIdx] = useState(0);
   const [selectedOption, setSelectedOption] = useState<number | null>(null);
   const [answers, setAnswers] = useState<Array<number | null>>([]);
-  const [timeLeft, setTimeLeft] = useState<number>(30);
+  const [timeLeftSec, setTimeLeftSec] = useState<number>(600);
+  const [timedOut, setTimedOut] = useState(false);
   const [score, setScore] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
   const [savedPointsNote, setSavedPointsNote] = useState('');
+  const [savingResult, setSavingResult] = useState(false);
 
   // Leaderboard & History
   const [leaderboard, setLeaderboard] = useState<UserProfile[]>([]);
@@ -112,38 +116,52 @@ export function QuizView() {
     };
   }, [authReady, user, phase]);
 
-  // Countdown timer per question during active quiz
+  // Whole-quiz countdown timer in minutes (displayed as MM:SS)
   useEffect(() => {
-    if (phase !== 'playing' || timerSeconds === 0 || selectedOption !== null) return;
+    if (phase !== 'playing' || timerMinutes === 0 || timeLeftSec <= 0) return;
     const id = window.setInterval(() => {
-      setTimeLeft((prev) => {
-        if (prev <= 1) {
-          setSelectedOption(-1); // Timed out
-          setAnswers((arr) => {
-            const next = [...arr];
-            next[currentIdx] = -1;
-            return next;
-          });
-          return 0;
-        }
-        return prev - 1;
-      });
+      setTimeLeftSec((prev) => (prev > 1 ? prev - 1 : 0));
     }, 1000);
     return () => window.clearInterval(id);
-  }, [phase, timerSeconds, selectedOption, currentIdx]);
+  }, [phase, timerMinutes, timeLeftSec]);
+
+  // Auto-finish safely once when the total minute timer hits zero
+  useEffect(() => {
+    if (phase === 'playing' && timerMinutes > 0 && timeLeftSec === 0 && !savingResult && questions.length > 0) {
+      setTimedOut(true);
+      void finishQuiz();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [phase, timerMinutes, timeLeftSec]);
+
+  function formatQuizClock(totalSec: number): string {
+    const s = Math.max(0, totalSec);
+    const mm = Math.floor(s / 60);
+    const ss = s % 60;
+    return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  }
 
   async function startQuiz(e: React.FormEvent) {
     e.preventDefault();
     setGenerating(true);
     setErrorMsg('');
     setSavedPointsNote('');
+    setTimedOut(false);
 
     try {
+      const safeCount = Math.min(Math.max(Math.round(Number(questionCount) || 10), 1), 30);
+      const safeMinutes =
+        timerMinutes === 0 ? 0 : Math.min(Math.max(Math.round(Number(timerMinutes) || 10), 1), 120);
+      setQuestionCount(safeCount);
+      setCustomCountInput(String(safeCount));
+      setTimerMinutes(safeMinutes);
+      setCustomMinutesInput(safeMinutes === 0 ? '' : String(safeMinutes));
+
       const bankQuestions = getOfflineQuizQuestions(
         subject,
         topic.trim() || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
         language,
-        questionCount
+        safeCount
       );
       if (bankQuestions.length === 0) {
         setErrorMsg('কুইজ প্রশ্ন লোড করা যায়নি। আবার চেষ্টা করো।');
@@ -153,7 +171,7 @@ export function QuizView() {
       setCurrentIdx(0);
       setSelectedOption(null);
       setAnswers(new Array(bankQuestions.length).fill(null));
-      setTimeLeft(timerSeconds);
+      setTimeLeftSec(safeMinutes * 60);
       setScore(0);
       setPhase('playing');
     } catch {
@@ -176,17 +194,13 @@ export function QuizView() {
     }
   }
 
-  async function handleNext() {
-    if (currentIdx < questions.length - 1) {
-      setCurrentIdx((prev) => prev + 1);
-      setSelectedOption(null);
-      setTimeLeft(timerSeconds);
-      return;
-    }
-
-    // Quiz finished! Save to Firestore if signed in
+  async function finishQuiz() {
+    if (savingResult) return;
+    setSavingResult(true);
     setPhase('summary');
-    const pointsEarned = score * 10;
+
+    const finalScore = score;
+    const pointsEarned = finalScore * 10;
     if (user && profile) {
       const resultId = generateSafeId('quiz');
       try {
@@ -196,7 +210,7 @@ export function QuizView() {
           userName: (profile.displayName || user.displayName || 'Student').slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
           studentClass: CLASS_LABELS_BN[profile.studentClass || 'Class 10'] || '১০ম শ্রেণি',
           subject: subject.slice(0, FIELD_LIMITS.SUBJECT_MAX),
-          score,
+          score: finalScore,
           totalQuestions: questions.length,
           pointsEarned,
           visibility: 'group',
@@ -213,8 +227,21 @@ export function QuizView() {
         setSavedPointsNote(`তোমার অ্যাকাউন্টে +${pointsEarned} পয়েন্ট যোগ হয়েছে!`);
       } catch (error) {
         handleFirestoreError(error, OperationType.WRITE, `quizResults/${resultId}`);
+      } finally {
+        setSavingResult(false);
       }
+    } else {
+      setSavingResult(false);
     }
+  }
+
+  async function handleNext() {
+    if (currentIdx < questions.length - 1) {
+      setCurrentIdx((prev) => prev + 1);
+      setSelectedOption(null);
+      return;
+    }
+    await finishQuiz();
   }
 
   const currentQuestion = questions[currentIdx];
@@ -328,53 +355,127 @@ export function QuizView() {
                     </div>
                   </div>
 
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                      প্রশ্ন সংখ্যা: <span className="font-mono-num">{questionCount}</span>
+                      প্রশ্ন সংখ্যা: <span className="font-mono-num text-teal-700 dark:text-teal-400">{questionCount}</span>টি
                     </label>
                     <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
-                      {[5, 7, 10].map((n) => (
+                      {[10, 20, 30].map((n) => (
                         <button
                           key={n}
                           type="button"
-                          onClick={() => setQuestionCount(n)}
-                          className={`flex-1 rounded-md py-2 text-xs font-semibold font-mono-num cursor-pointer ${
+                          onClick={() => {
+                            setQuestionCount(n);
+                            setCustomCountInput(String(n));
+                          }}
+                          className={`flex-1 rounded-md py-2 text-xs font-bold font-mono-num transition-colors cursor-pointer ${
                             questionCount === n
-                              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                              : 'text-slate-600 dark:text-slate-400'
+                              ? 'bg-teal-700 text-white shadow-xs'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-white/70 dark:hover:bg-slate-700'
                           }`}
                         >
                           {n}টি
                         </button>
                       ))}
                     </div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">কাস্টম (১–৩০):</span>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={customCountInput}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setCustomCountInput(raw);
+                          const num = Number(raw);
+                          if (Number.isFinite(num) && num >= 1 && num <= 30) {
+                            setQuestionCount(Math.round(num));
+                          }
+                        }}
+                        onBlur={() => {
+                          const clamped = Math.min(Math.max(Math.round(Number(customCountInput) || 10), 1), 30);
+                          setQuestionCount(clamped);
+                          setCustomCountInput(String(clamped));
+                        }}
+                        className="w-24 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-base sm:text-xs font-mono-num font-bold text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-1.5">
-                  <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
-                    <Clock className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                    প্রতি প্রশ্নের সময়
-                  </label>
-                  <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                      <Clock className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                      মোট সময়সীমা (মিনিট)
+                    </label>
+                    <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+                      {timerMinutes === 0
+                        ? 'সময়সীমা নেই'
+                        : `মোট সময়: ${timerMinutes} মিনিট`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
                     {[
-                      { val: 20, label: '২০ সে.' },
-                      { val: 30, label: '৩০ সে.' },
-                      { val: 0, label: 'সময়সীমা নেই' },
+                      { val: 5, label: '৫ মিনিট' },
+                      { val: 10, label: '১০ মিনিট' },
+                      { val: 15, label: '১৫ মিনিট' },
+                      { val: 20, label: '২০ মিনিট' },
+                      { val: 30, label: '৩০ মিনিট' },
+                      { val: 0, label: 'সময় নেই' },
                     ].map((opt) => (
                       <button
                         key={opt.val}
                         type="button"
-                        onClick={() => setTimerSeconds(opt.val)}
-                        className={`flex-1 rounded-md px-1.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer ${
-                          timerSeconds === opt.val
-                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                            : 'text-slate-600 dark:text-slate-400'
+                        onClick={() => {
+                          setTimerMinutes(opt.val);
+                          setCustomMinutesInput(opt.val === 0 ? '' : String(opt.val));
+                        }}
+                        className={`rounded-md px-2 py-2 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                          timerMinutes === opt.val
+                            ? 'bg-violet-600 text-white shadow-xs'
+                            : 'text-slate-700 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-slate-700'
                         }`}
                       >
                         {opt.label}
                       </button>
                     ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">কাস্টম সময় (১–১২০ মিনিট):</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={120}
+                      placeholder="যেমন: 12"
+                      value={customMinutesInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setCustomMinutesInput(raw);
+                        if (!raw.trim()) {
+                          setTimerMinutes(0);
+                          return;
+                        }
+                        const num = Number(raw);
+                        if (Number.isFinite(num) && num >= 1 && num <= 120) {
+                          setTimerMinutes(Math.round(num));
+                        }
+                      }}
+                      onBlur={() => {
+                        if (!customMinutesInput.trim()) {
+                          setTimerMinutes(0);
+                          return;
+                        }
+                        const clamped = Math.min(Math.max(Math.round(Number(customMinutesInput) || 10), 1), 120);
+                        setTimerMinutes(clamped);
+                        setCustomMinutesInput(String(clamped));
+                      }}
+                      className="w-24 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-base sm:text-xs font-mono-num font-bold text-slate-900 dark:text-slate-100 focus:border-violet-600 focus:outline-none"
+                    />
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      মিনিট (খালি রাখলে সময়সীমা থাকবে না)
+                    </span>
                   </div>
                 </div>
 
@@ -401,16 +502,18 @@ export function QuizView() {
                   প্রশ্ন <span className="font-mono-num">{currentIdx + 1}</span> /{' '}
                   <span className="font-mono-num">{questions.length}</span>
                 </span>
-                {timerSeconds > 0 && (
+                {timerMinutes > 0 && (
                   <span
-                    className={`inline-flex items-center gap-1 font-mono-num font-bold ${
-                      timeLeft <= 8 && selectedOption === null
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-amber-700 dark:text-amber-400'
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-mono-num font-bold ${
+                      timeLeftSec <= 60
+                        ? 'bg-rose-100 dark:bg-rose-950 text-rose-700 dark:text-rose-300'
+                        : timeLeftSec <= 180
+                        ? 'bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300'
+                        : 'bg-violet-50 dark:bg-violet-950 text-violet-700 dark:text-violet-300'
                     }`}
                   >
                     <Clock className="h-3.5 w-3.5" />
-                    {selectedOption === -1 ? 'সময় শেষ!' : `${timeLeft} সে.`}
+                    {formatQuizClock(timeLeftSec)} মিনিট
                   </span>
                 )}
                 <span>
@@ -484,7 +587,14 @@ export function QuizView() {
                 </div>
               )}
 
-              <div className="flex justify-end pt-2">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => void finishQuiz()}
+                  className="text-xs font-semibold text-rose-700 dark:text-rose-400 hover:underline cursor-pointer"
+                >
+                  এখনই কুইজ শেষ করো
+                </button>
                 <button
                   type="button"
                   disabled={selectedOption === null}
@@ -505,7 +615,7 @@ export function QuizView() {
               </div>
               <div className="space-y-1">
                 <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
-                  দারুণ খেলেছো!
+                  {timedOut ? 'সময় শেষ — কুইজ জমা হয়েছে!' : 'দারুণ খেলেছো!'}
                 </h2>
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {subject} · {topic}

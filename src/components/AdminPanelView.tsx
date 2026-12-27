@@ -1105,7 +1105,7 @@ export function AdminPanelView() {
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                    নোটের বিস্তারিত লেখা {hasNoteAttachment ? '(ফাইল থাকলে ঐচ্ছিক)' : ''}
+                    সাজেশনের বিস্তারিত বিবরণ (Description) {hasNoteAttachment ? '(ফাইল থাকলে ঐচ্ছিক)' : ''}
                   </label>
                 </div>
                 <textarea
@@ -1114,7 +1114,7 @@ export function AdminPanelView() {
                   maxLength={FIELD_LIMITS.SUGGESTION_CONTENT_MAX}
                   value={noteContent}
                   onChange={(e) => setNoteContent(e.target.value)}
-                  placeholder={hasNoteAttachment ? 'চাইলে ফাইলের সাথে নোট লিখো, অথবা শুধু ফাইল হিসেবে প্রকাশ করো...' : 'বাম পাশ থেকে যেকোনো বিষয়ের টেমপ্লেট বাছাই করো অথবা সরাসরি এখানে লিখো...'}
+                  placeholder={hasNoteAttachment ? 'এই সাজেশন বা PDF-এ কী কী আছে তা সংক্ষেপে লিখে দাও (ঐচ্ছিক)...' : 'বাম পাশ থেকে যেকোনো বিষয়ের টেমপ্লেট বাছাই করো অথবা বিস্তারিত বিবরণ এখানে লিখো...'}
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm leading-relaxed focus:border-teal-600 focus:outline-none"
                 />
               </div>
