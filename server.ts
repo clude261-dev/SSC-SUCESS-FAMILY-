@@ -324,7 +324,313 @@ app.get('/api/uploads/:filename', (req: Request, res: Response) => {
   return res.sendFile(filePath);
 });
 
+// --- Built-in /api/files endpoints (mirrors netlify/functions/files.mts for local/preview testing) ---
+const FILES_DIR = path.resolve(__dirname, 'uploads_v2');
+fs.mkdirSync(FILES_DIR, { recursive: true });
+const UUID_RX = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const MAX_V2_BYTES = 20 * 1024 * 1024;
+const MAX_V2_CHUNKS = 12;
+
+interface LocalFileMeta {
+  id: string;
+  originalName: string;
+  safeName: string;
+  ext: string;
+  mimeType: string;
+  size: number;
+  totalChunks: number;
+  ownerUid: string;
+  createdAt: number;
+}
+
+function buildFileMetaPath(id: string, suffix: 'meta' | 'init' | 'data'): string | null {
+  if (!UUID_RX.test(id)) return null;
+  const resolved = path.resolve(FILES_DIR, `${id}.${suffix}`);
+  if (!resolved.startsWith(FILES_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function buildChunkPath(id: string, index: number): string | null {
+  if (!UUID_RX.test(id) || !Number.isInteger(index) || index < 0 || index >= MAX_V2_CHUNKS) return null;
+  const resolved = path.resolve(FILES_DIR, `${id}.part.${index}`);
+  if (!resolved.startsWith(FILES_DIR + path.sep)) return null;
+  return resolved;
+}
+
+function sanitizeLocalFileInfo(rawName: string, rawMime: string): {
+  originalName: string;
+  safeName: string;
+  ext: string;
+  mimeType: string;
+} | { error: string } {
+  let decoded = 'file';
+  try {
+    decoded = decodeURIComponent(rawName || 'file');
+  } catch {
+    decoded = rawName || 'file';
+  }
+  const originalName =
+    decoded.replace(/[\u0000-\u001F\u007F/\\]/g, '_').trim().slice(0, 120) || 'file';
+  const origExt = path.extname(originalName).toLowerCase();
+  if (origExt && BLOCKED_UPLOAD_EXTENSIONS.has(origExt)) {
+    return { error: 'নিরাপত্তার কারণে এই ধরনের স্ক্রিপ্ট বা অ্যাপ ফাইল আপলোড করা যাবে না।' };
+  }
+  let ext = '';
+  if (origExt && ALLOWED_UPLOAD_EXTENSIONS.has(origExt)) {
+    ext = origExt;
+  } else if (ALLOWED_UPLOAD_EXT_BY_MIME[rawMime]) {
+    ext = ALLOWED_UPLOAD_EXT_BY_MIME[rawMime];
+  }
+  if (!ext || !ALLOWED_UPLOAD_EXTENSIONS.has(ext) || BLOCKED_UPLOAD_EXTENSIONS.has(ext)) {
+    return {
+      error: 'এই ফাইল ফরম্যাটটি সাপোর্টেড নয়। ছবি, ভিডিও, অডিও, PDF, DOC, PPT, XLS, TXT, MD, CSV, EPUB বা ZIP ফাইল আপলোড করো।',
+    };
+  }
+  const baseRaw = origExt ? originalName.slice(0, -origExt.length) : originalName;
+  const safeBase =
+    baseRaw.replace(/[^a-zA-Z0-9_\-]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 48) ||
+    'study_file';
+  return {
+    originalName,
+    safeName: `${safeBase}${ext}`,
+    ext,
+    mimeType: MIME_BY_EXT[ext] || 'application/octet-stream',
+  };
+}
+
+function buildContentDispositionHeader(disposition: 'inline' | 'attachment', safeName: string, originalName: string): string {
+  const asciiFallback = safeName.replace(/["\\\r\n]/g, '_');
+  const utf8Encoded = encodeURIComponent(originalName).replace(/['()*]/g, (c) =>
+    '%' + c.charCodeAt(0).toString(16).toUpperCase()
+  );
+  return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${utf8Encoded}`;
+}
+
+app.post('/api/files/upload', async (req: Request, res: Response) => {
+  const uid = await verifyFirebaseIdToken(req);
+  if (!uid) {
+    return res.status(401).json({ error: 'ফাইল আপলোড করতে আগে গুগল দিয়ে লগইন করো।' });
+  }
+  const rawMime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const info = sanitizeLocalFileInfo(String(req.headers['x-file-name'] || 'file'), rawMime);
+  if ('error' in info) {
+    return res.status(400).json({ error: info.error });
+  }
+  const id = crypto.randomUUID();
+  const dataPath = buildFileMetaPath(id, 'data');
+  const metaPath = buildFileMetaPath(id, 'meta');
+  if (!dataPath || !metaPath) {
+    return res.status(500).json({ error: 'ফাইল সেভ করা যায়নি।' });
+  }
+  const ws = fs.createWriteStream(dataPath);
+  let bytes = 0;
+  let aborted = false;
+  req.on('data', (chunk: Buffer) => {
+    if (aborted) return;
+    bytes += chunk.length;
+    if (bytes > MAX_V2_BYTES) {
+      aborted = true;
+      ws.destroy();
+      if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
+      if (!res.headersSent) res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' });
+      req.destroy();
+    }
+  });
+  ws.on('finish', () => {
+    if (aborted || res.headersSent) return;
+    if (bytes === 0) {
+      if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
+      return res.status(400).json({ error: 'খালি ফাইল আপলোড করা যাবে না।' });
+    }
+    const meta: LocalFileMeta = {
+      id,
+      originalName: info.originalName,
+      safeName: info.safeName,
+      ext: info.ext,
+      mimeType: info.mimeType,
+      size: bytes,
+      totalChunks: 0,
+      ownerUid: uid,
+      createdAt: Date.now(),
+    };
+    fs.writeFileSync(metaPath, JSON.stringify(meta));
+    res.json({
+      id,
+      url: `/api/files/${id}/${encodeURIComponent(info.safeName)}`,
+      name: info.originalName,
+      size: bytes,
+      mimeType: info.mimeType,
+    });
+  });
+  ws.on('error', () => {
+    if (aborted || res.headersSent) return;
+    aborted = true;
+    res.status(500).json({ error: 'ফাইল সেভ করতে সমস্যা হয়েছে।' });
+  });
+  req.pipe(ws);
+});
+
+app.post('/api/files/chunk', async (req: Request, res: Response) => {
+  const uid = await verifyFirebaseIdToken(req);
+  if (!uid) {
+    return res.status(401).json({ error: 'ফাইল আপলোড করতে আগে গুগল দিয়ে লগইন করো।' });
+  }
+  const id = String(req.query.id || '').trim();
+  const index = Number(req.query.index);
+  const initPath = buildFileMetaPath(id, 'init');
+  const partPath = buildChunkPath(id, index);
+  if (!initPath || !partPath || !fs.existsSync(initPath)) {
+    return res.status(404).json({ error: 'আপলোড সেশন পাওয়া যায়নি। আবার চেষ্টা করো।' });
+  }
+  const session = JSON.parse(fs.readFileSync(initPath, 'utf8')) as LocalFileMeta;
+  if (session.ownerUid !== uid) {
+    return res.status(403).json({ error: 'এই আপলোডে অনুমতি নেই।' });
+  }
+  const ws = fs.createWriteStream(partPath);
+  let bytes = 0;
+  let aborted = false;
+  req.on('data', (chunk: Buffer) => {
+    if (aborted) return;
+    bytes += chunk.length;
+    if (bytes > 4 * 1024 * 1024) {
+      aborted = true;
+      ws.destroy();
+      if (fs.existsSync(partPath)) fs.unlinkSync(partPath);
+      if (!res.headersSent) res.status(413).json({ error: 'ফাইলের অংশটি খুব বড়।' });
+      req.destroy();
+    }
+  });
+  ws.on('finish', () => {
+    if (aborted || res.headersSent) return;
+    res.json({ ok: true, index, receivedBytes: bytes });
+  });
+  ws.on('error', () => {
+    if (!res.headersSent) res.status(500).json({ error: 'অংশ সেভ করা যায়নি।' });
+  });
+  req.pipe(ws);
+});
+
 app.use(express.json({ limit: '10mb' }));
+
+app.post('/api/files/init', async (req: Request, res: Response) => {
+  const uid = await verifyFirebaseIdToken(req);
+  if (!uid) {
+    return res.status(401).json({ error: 'ফাইল আপলোড করতে আগে গুগল দিয়ে লগইন করো।' });
+  }
+  const { name, size, mimeType, totalChunks } = req.body as {
+    name?: string;
+    size?: number;
+    mimeType?: string;
+    totalChunks?: number;
+  };
+  const numSize = Number(size || 0);
+  const numChunks = Number(totalChunks || 0);
+  if (!Number.isFinite(numSize) || numSize <= 0 || numSize > MAX_V2_BYTES) {
+    return res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' });
+  }
+  if (!Number.isInteger(numChunks) || numChunks < 1 || numChunks > MAX_V2_CHUNKS) {
+    return res.status(400).json({ error: 'অবৈধ ফাইল অংশ সংখ্যা।' });
+  }
+  const rawMime = String(mimeType || '').split(';')[0].trim().toLowerCase();
+  const info = sanitizeLocalFileInfo(String(name || 'file'), rawMime);
+  if ('error' in info) {
+    return res.status(400).json({ error: info.error });
+  }
+  const id = crypto.randomUUID();
+  const initPath = buildFileMetaPath(id, 'init');
+  if (!initPath) {
+    return res.status(500).json({ error: 'সেশন তৈরি করা যায়নি।' });
+  }
+  const session: LocalFileMeta = {
+    id,
+    originalName: info.originalName,
+    safeName: info.safeName,
+    ext: info.ext,
+    mimeType: info.mimeType,
+    size: numSize,
+    totalChunks: numChunks,
+    ownerUid: uid,
+    createdAt: Date.now(),
+  };
+  fs.writeFileSync(initPath, JSON.stringify(session));
+  res.json({ id, safeName: info.safeName });
+});
+
+app.post('/api/files/finalize', async (req: Request, res: Response) => {
+  const uid = await verifyFirebaseIdToken(req);
+  if (!uid) {
+    return res.status(401).json({ error: 'ফাইল আপলোড করতে আগে গুগল দিয়ে লগইন করো।' });
+  }
+  const id = String((req.body as { id?: string })?.id || '').trim();
+  const initPath = buildFileMetaPath(id, 'init');
+  const metaPath = buildFileMetaPath(id, 'meta');
+  const dataPath = buildFileMetaPath(id, 'data');
+  if (!initPath || !metaPath || !dataPath || !fs.existsSync(initPath)) {
+    return res.status(404).json({ error: 'আপলোড সেশন পাওয়া যায়নি। আবার চেষ্টা করো।' });
+  }
+  const session = JSON.parse(fs.readFileSync(initPath, 'utf8')) as LocalFileMeta;
+  if (session.ownerUid !== uid) {
+    return res.status(403).json({ error: 'এই আপলোডে অনুমতি নেই।' });
+  }
+  let totalActual = 0;
+  const out = fs.createWriteStream(dataPath);
+  for (let i = 0; i < session.totalChunks; i++) {
+    const partPath = buildChunkPath(id, i);
+    if (!partPath || !fs.existsSync(partPath)) {
+      out.destroy();
+      if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
+      return res.status(400).json({ error: `ফাইলের অংশ ${i + 1} পাওয়া যায়নি। আবার আপলোড করো।` });
+    }
+    const buf = fs.readFileSync(partPath);
+    totalActual += buf.length;
+    if (totalActual > MAX_V2_BYTES) {
+      out.destroy();
+      if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
+      return res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' });
+    }
+    out.write(buf);
+    fs.unlinkSync(partPath);
+  }
+  out.end();
+  await new Promise<void>((resolve, reject) => {
+    out.on('finish', resolve);
+    out.on('error', reject);
+  });
+  const meta: LocalFileMeta = { ...session, size: totalActual, totalChunks: 0 };
+  fs.writeFileSync(metaPath, JSON.stringify(meta));
+  fs.unlinkSync(initPath);
+  res.json({
+    id: meta.id,
+    url: `/api/files/${meta.id}/${encodeURIComponent(meta.safeName)}`,
+    name: meta.originalName,
+    size: meta.size,
+    mimeType: meta.mimeType,
+  });
+});
+
+app.get(['/api/files/:id', '/api/files/:id/:safeName'], (req: Request, res: Response) => {
+  const id = String(req.params.id || '').trim();
+  const metaPath = buildFileMetaPath(id, 'meta');
+  const dataPath = buildFileMetaPath(id, 'data');
+  if (!metaPath || !dataPath || !fs.existsSync(metaPath) || !fs.existsSync(dataPath)) {
+    return res.status(404).send('File not found');
+  }
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as LocalFileMeta;
+  if (!ALLOWED_UPLOAD_EXTENSIONS.has(meta.ext) || BLOCKED_UPLOAD_EXTENSIONS.has(meta.ext)) {
+    return res.status(403).send('Forbidden file type');
+  }
+  const forceDownload = req.query.download === '1';
+  const inlineSafe = !forceDownload && INLINE_SAFE_EXTENSIONS.has(meta.ext);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Content-Type', meta.mimeType || MIME_BY_EXT[meta.ext] || 'application/octet-stream');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader(
+    'Content-Disposition',
+    buildContentDispositionHeader(inlineSafe ? 'inline' : 'attachment', meta.safeName, meta.originalName)
+  );
+  return res.sendFile(dataPath);
+});
 
 // Health endpoint
 app.get('/api/health', (_req: Request, res: Response) => {

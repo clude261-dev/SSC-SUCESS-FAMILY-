@@ -361,6 +361,10 @@ export function ProfilePageView({
     const cleanText = postText.trim().slice(0, FIELD_LIMITS.POST_TEXT_MAX);
     const cleanUrl = mediaUrl.trim();
     if (!cleanText && (!cleanUrl || mediaType === 'none')) return;
+    if (cleanUrl && !isSafeHttpUrl(cleanUrl)) {
+      setPostError('অনুগ্রহ করে সঠিক ফাইল বা https:// লিংক দাও।');
+      return;
+    }
 
     setPosting(true);
     setPostError('');
@@ -906,14 +910,20 @@ export function ProfilePageView({
                           <span className="text-xs font-bold text-teal-700 dark:text-teal-400 truncate">
                             [{getFileExtLabel(post.mediaUrl, post.mediaName)}] {post.mediaName || 'নোট ফাইল'}
                           </span>
-                          <a
-                            href={post.mediaUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs font-semibold text-white bg-teal-700 px-3 py-1.5 rounded-lg shrink-0"
-                          >
-                            খোলো
-                          </a>
+                          {post.mediaUrl.startsWith('/api/uploads/') ? (
+                            <span className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/70 px-2.5 py-1 rounded-lg shrink-0">
+                              হোস্টিংয়ে নেই
+                            </span>
+                          ) : (
+                            <a
+                              href={post.mediaUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs font-semibold text-white bg-teal-700 px-3 py-1.5 rounded-lg shrink-0"
+                            >
+                              খোলো
+                            </a>
+                          )}
                         </div>
                       )}
                     </div>

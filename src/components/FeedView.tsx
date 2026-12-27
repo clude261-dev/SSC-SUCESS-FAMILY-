@@ -40,8 +40,14 @@ import {
   getFileExtLabel,
   isAudioUrl,
   isDirectVideoUrl,
+  isGoogleDriveUrl,
   isImageUrl,
+  isLocalServerUploadUrl,
+  isPdfUrl,
   isSafeHttpUrl,
+  toDownloadUrl,
+  toDriveViewUrl,
+  toPdfViewerUrl,
   toYouTubeEmbedUrl,
   uploadStudyAsset,
 } from '../lib/storage';
@@ -55,6 +61,7 @@ import {
 } from '../types';
 import { useAuth } from './AuthContext';
 import { useMemberDirectory } from './MemberDirectoryContext';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 
 type FeedFilter = 'all' | 'image' | 'video' | 'file' | 'mine';
 
@@ -73,6 +80,8 @@ export function FeedView({ onSelectProfile }: FeedViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState('');
   const [zoomImageUrl, setZoomImageUrl] = useState('');
+  const [activePdfPost, setActivePdfPost] = useState<SocialPost | null>(null);
+  const [pdfFallbackFrame, setPdfFallbackFrame] = useState(false);
 
   // Composer state
   const [postText, setPostText] = useState('');
@@ -876,7 +885,7 @@ export function FeedView({ onSelectProfile }: FeedViewProps) {
                             </p>
                           </div>
                           <a
-                            href={post.mediaUrl}
+                            href={toDownloadUrl(post.mediaUrl)}
                             target="_blank"
                             rel="noopener noreferrer"
                             download={post.mediaName || undefined}
@@ -903,20 +912,34 @@ export function FeedView({ onSelectProfile }: FeedViewProps) {
                             <p className="text-[11px] text-slate-500">দেখতে বা ডাউনলোড করতে ট্যাপ করো</p>
                           </div>
                         </div>
-                        <a
-                          href={post.mediaUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          download={post.mediaName || undefined}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 shrink-0"
-                        >
-                          {post.mediaUrl.startsWith('/api/uploads/') ? (
-                            <Download className="h-3.5 w-3.5" />
-                          ) : (
+                        {isLocalServerUploadUrl(post.mediaUrl) ? (
+                          <span className="inline-flex items-center gap-1 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-3 py-1.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 shrink-0">
+                            হোস্টিংয়ে নেই
+                          </span>
+                        ) : isPdfUrl(post.mediaUrl, post.mediaName) || isGoogleDriveUrl(post.mediaUrl) ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPdfFallbackFrame(false);
+                              setActivePdfPost(post);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 shrink-0 cursor-pointer"
+                          >
                             <ExternalLink className="h-3.5 w-3.5" />
-                          )}
-                          খোলো
-                        </a>
+                            পড়ো
+                          </button>
+                        ) : (
+                          <a
+                            href={toDownloadUrl(post.mediaUrl)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            download={post.mediaName || undefined}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 shrink-0"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                            খোলো
+                          </a>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1197,6 +1220,83 @@ export function FeedView({ onSelectProfile }: FeedViewProps) {
                     </button>
                   );
                 })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App PDF / Drive Reader Modal (WhatsApp-style) */}
+      {activePdfPost && activePdfPost.mediaUrl && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/65 backdrop-blur-xs p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="animate-pop-in w-full max-w-3xl max-h-[92dvh] sm:max-h-[90vh] flex flex-col rounded-t-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xl pb-safe">
+            <div className="sm:hidden mx-auto mt-2.5 mb-1 h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700 shrink-0" />
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3 shrink-0">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                  {activePdfPost.mediaName || 'সংযুক্ত PDF ফাইল'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  পোস্ট করেছেন: {activePdfPost.authorName}
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <a
+                  href={
+                    isGoogleDriveUrl(activePdfPost.mediaUrl)
+                      ? toDriveViewUrl(activePdfPost.mediaUrl) || activePdfPost.mediaUrl
+                      : activePdfPost.mediaUrl
+                  }
+                  target="_blank"
+                  rel="noreferrer"
+                  className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  title="পূর্ণ স্ক্রিনে পড়ো"
+                  aria-label="পূর্ণ স্ক্রিনে পড়ো"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                </a>
+                <a
+                  href={toDownloadUrl(activePdfPost.mediaUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                  download={isGoogleDriveUrl(activePdfPost.mediaUrl) ? undefined : activePdfPost.mediaName || true}
+                  className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  title="ডাউনলোড করো"
+                  aria-label="ডাউনলোড করো"
+                >
+                  <Download className="h-4 w-4" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setActivePdfPost(null)}
+                  className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  aria-label="বন্ধ করো"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto scroll-touch p-3 sm:p-4">
+              {isGoogleDriveUrl(activePdfPost.mediaUrl) || pdfFallbackFrame ? (
+                <iframe
+                  src={toPdfViewerUrl(activePdfPost.mediaUrl) || activePdfPost.mediaUrl}
+                  title={activePdfPost.mediaName || 'PDF প্রিভিউ'}
+                  className="w-full h-[65dvh] sm:h-[520px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+                />
+              ) : (
+                <PdfCanvasViewer
+                  url={activePdfPost.mediaUrl}
+                  fileName={activePdfPost.mediaName}
+                  onTryFallbackViewer={
+                    toPdfViewerUrl(activePdfPost.mediaUrl)
+                      ? () => setPdfFallbackFrame(true)
+                      : undefined
+                  }
+                />
               )}
             </div>
           </div>

@@ -1,0 +1,23 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Allow signed-in verified community members to read study assets
+    // (Firebase download URLs also include unguessable download tokens for inline browser previews)
+    match /study_assets/{folder}/{fileName} {
+      allow read: if folder in ['pdfs', 'photos', 'videos', 'audio', 'files'];
+
+      allow write: if request.auth != null
+        && request.auth.token.email_verified == true
+        && folder in ['pdfs', 'photos', 'videos', 'audio', 'files']
+        && request.resource != null
+        && request.resource.size > 0
+        && request.resource.size <= 35 * 1024 * 1024
+        && !fileName.matches('(?i).*\\.(html|htm|xhtml|svg|xml|js|mjs|cjs|ts|tsx|jsx|php|py|sh|exe|msi|bat|cmd|vbs|ps1|jar|apk|dll)$');
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

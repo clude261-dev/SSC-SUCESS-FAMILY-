@@ -128,7 +128,10 @@ export async function uploadProfileImage(
   // First try Firebase Storage / server API when uploading non-GIF images with standard sizes
   try {
     const asset = await uploadStudyAsset(file, 'photos');
-    if (asset.source === 'firebase' && asset.url.length <= (kind === 'avatar' ? FIELD_LIMITS.PHOTO_DATA_URL_MAX : FIELD_LIMITS.COVER_DATA_URL_MAX)) {
+    if (
+      (asset.source === 'netlify' || asset.source === 'cloudinary' || asset.source === 'firebase') &&
+      asset.url.length <= (kind === 'avatar' ? FIELD_LIMITS.PHOTO_DATA_URL_MAX : FIELD_LIMITS.COVER_DATA_URL_MAX)
+    ) {
       return asset.url;
     }
   } catch {

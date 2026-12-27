@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { toDownloadUrl } from '../lib/storage';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -312,7 +313,7 @@ export function PdfCanvasViewer({
             পূর্ণ স্ক্রিনে পড়ো
           </a>
           <a
-            href={url}
+            href={toDownloadUrl(url)}
             target="_blank"
             rel="noreferrer"
             download={fileName || true}

@@ -50,6 +50,8 @@ import {
   getFileExtLabel,
   isAudioUrl,
   isDirectVideoUrl,
+  isGoogleDriveUrl,
+  isLocalServerUploadUrl,
   isSafeHttpUrl,
   uploadStudyAsset,
 } from '../lib/storage';
@@ -915,7 +917,25 @@ export function AdminPanelView() {
                       className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-xs focus:border-teal-600 focus:outline-none"
                     />
                   </div>
-                  {pdfUrl && isAudioUrl(pdfUrl) ? (
+                  {pdfUrl && isLocalServerUploadUrl(pdfUrl) ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] font-medium text-amber-900 dark:text-amber-200">
+                      <span>এই পুরোনো ফাইলটি লোকাল সার্ভারে ছিল—Netlify-তে চলবে না। Google Drive লিংক দিয়ে রিপ্লেস করো।</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPdfUrl('');
+                          setPdfName('');
+                        }}
+                        className="font-bold underline cursor-pointer shrink-0"
+                      >
+                        পুরোনো লিংক সরাও
+                      </button>
+                    </div>
+                  ) : pdfUrl && isGoogleDriveUrl(pdfUrl) ? (
+                    <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
+                      ✓ Google Drive লিংক শনাক্ত হয়েছে — Netlify ও সব ব্রাউজারে চলবে!
+                    </p>
+                  ) : pdfUrl && isAudioUrl(pdfUrl) ? (
                     <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 p-2.5 space-y-1.5">
                       <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 inline-flex items-center gap-1.5">
                         <Headphones className="h-3.5 w-3.5" />
@@ -927,7 +947,11 @@ export function AdminPanelView() {
                     <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
                       সংযুক্ত ({getFileExtLabel(pdfUrl, pdfName)}): {pdfName || pdfUrl}
                     </p>
-                  ) : null}
+                  ) : (
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Netlify-তে স্থায়ীভাবে চালাতে: PDF/ফাইলটি Google Drive-এ আপলোড → Share → &ldquo;Anyone with the link&rdquo; দিয়ে লিংক পেস্ট করো।
+                    </p>
+                  )}
                 </div>
 
                 {/* Suggestion Photo */}

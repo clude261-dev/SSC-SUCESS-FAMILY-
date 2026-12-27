@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  Check,
   Copy,
   Download,
   ExternalLink,
@@ -53,8 +54,11 @@ import {
   isAudioUrl,
   isDirectVideoUrl,
   isGoogleDriveUrl,
+  isLocalServerUploadUrl,
   isPdfUrl,
   isSafeHttpUrl,
+  toDownloadUrl,
+  toDriveViewUrl,
   toPdfViewerUrl,
   toYouTubeEmbedUrl,
   uploadStudyAsset,
@@ -89,6 +93,9 @@ export function SuggestionsView() {
   const [selected, setSelected] = useState<Suggestion | null>(null);
   const [copiedId, setCopiedId] = useState('');
   const [showFallbackFrame, setShowFallbackFrame] = useState(false);
+  const [replacePdfInput, setReplacePdfInput] = useState('');
+  const [replacingPdf, setReplacingPdf] = useState(false);
+  const [replacePdfError, setReplacePdfError] = useState('');
 
   // Create Modal
   const [showCreate, setShowCreate] = useState(false);
@@ -122,9 +129,11 @@ export function SuggestionsView() {
     setNoteVisibility(isAdmin ? 'group' : 'private');
   }, [isAdmin]);
 
-  // Reset fallback iframe toggle whenever user opens a different suggestion
+  // Reset fallback iframe toggle and quick-replace state whenever user opens a different suggestion
   useEffect(() => {
     setShowFallbackFrame(false);
+    setReplacePdfInput('');
+    setReplacePdfError('');
   }, [selected?.id, selected?.pdfUrl]);
 
   useEffect(() => {
@@ -351,6 +360,35 @@ export function SuggestionsView() {
     }
   }
 
+  async function handleReplacePdfLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (!user || !selected) return;
+    if (selected.authorId !== user.uid && !isAdmin) return;
+    const nextUrl = replacePdfInput.trim().slice(0, 1000);
+    if (!nextUrl || !isSafeHttpUrl(nextUrl) || isLocalServerUploadUrl(nextUrl)) {
+      setReplacePdfError('একটি সঠিক Google Drive বা https:// PDF লিংক দাও।');
+      return;
+    }
+    setReplacingPdf(true);
+    setReplacePdfError('');
+    try {
+      await updateDoc(doc(db, 'suggestions', selected.id), {
+        pdfUrl: nextUrl,
+        updatedAt: serverTimestamp(),
+      });
+      setSuggestions((prev) =>
+        prev.map((s) => (s.id === selected.id ? { ...s, pdfUrl: nextUrl } : s))
+      );
+      setSelected((prev) => (prev ? { ...prev, pdfUrl: nextUrl } : prev));
+      setReplacePdfInput('');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.UPDATE, `suggestions/${selected.id}`);
+      setReplacePdfError('লিংকটি আপডেট করা যায়নি। আবার চেষ্টা করো।');
+    } finally {
+      setReplacingPdf(false);
+    }
+  }
+
   async function uploadAndAssignFile(file: File, forceKind?: 'image' | 'video' | 'file') {
     const detected = forceKind === 'image' || forceKind === 'video' ? forceKind : detectFileKind(file);
     const folder =
@@ -546,12 +584,19 @@ export function SuggestionsView() {
     }
   }
 
-  const selectedIsAudio = Boolean(selected && isAudioUrl(selected.pdfUrl));
+  const selectedIsLocalUpload = Boolean(selected && isLocalServerUploadUrl(selected.pdfUrl));
+  const selectedIsAudio = Boolean(selected && !selectedIsLocalUpload && isAudioUrl(selected.pdfUrl));
   const selectedIsDrive = Boolean(selected && !selectedIsAudio && isGoogleDriveUrl(selected.pdfUrl));
   const selectedIsDirectPdf = Boolean(
     selected && !selectedIsAudio && !selectedIsDrive && isPdfUrl(selected.pdfUrl, selected.pdfName)
   );
   const selectedPdfEmbed = selected && !selectedIsAudio ? toPdfViewerUrl(selected.pdfUrl) : null;
+  const selectedOpenUrl = selected
+    ? selectedIsDrive
+      ? toDriveViewUrl(selected.pdfUrl) || selected.pdfUrl
+      : selected.pdfUrl
+    : '';
+  const selectedDownloadUrl = selected ? toDownloadUrl(selected.pdfUrl) : '';
   const selectedYoutubeEmbed = selected ? toYouTubeEmbedUrl(selected.videoUrl) : null;
   const anyUploading = uploadingPdf || uploadingPhoto || uploadingVideo || uploadingAny;
   const hasCreateAttachment = Boolean(pdfUrl.trim() || imageUrl.trim() || videoUrl.trim() || extraLink.trim());
@@ -910,7 +955,7 @@ export function SuggestionsView() {
                 <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3 sm:p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      {isAudioUrl(selected.pdfUrl) ? (
+                      {selectedIsAudio ? (
                         <Headphones className="h-5 w-5 text-teal-700 dark:text-teal-400 shrink-0" />
                       ) : (
                         <span className="inline-flex h-8 min-w-10 items-center justify-center rounded-md bg-teal-100 dark:bg-teal-950 px-1.5 text-[10px] font-bold text-teal-800 dark:text-teal-300 shrink-0">
@@ -918,33 +963,72 @@ export function SuggestionsView() {
                         </span>
                       )}
                       <span className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {selected.pdfName || (isAudioUrl(selected.pdfUrl) ? 'সংযুক্ত অডিও / ভয়েস নোট' : 'সংযুক্ত নোট ফাইল')}
+                        {selected.pdfName || (selectedIsAudio ? 'সংযুক্ত অডিও / ভয়েস নোট' : 'সংযুক্ত নোট ফাইল')}
                       </span>
                     </div>
-                    <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
-                      <a
-                        href={selected.pdfUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        পূর্ণ স্ক্রিনে পড়ো
-                      </a>
-                      <a
-                        href={selected.pdfUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        download={selected.pdfName || true}
-                        className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 whitespace-nowrap"
-                      >
-                        <Download className="h-3.5 w-3.5" />
-                        ডাউনলোড করো
-                      </a>
-                    </div>
+                    {!selectedIsLocalUpload && (
+                      <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
+                        <a
+                          href={selectedOpenUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          পূর্ণ স্ক্রিনে পড়ো
+                        </a>
+                        <a
+                          href={selectedDownloadUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          download={selectedIsDrive ? undefined : selected.pdfName || true}
+                          className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 whitespace-nowrap"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          ডাউনলোড করো
+                        </a>
+                      </div>
+                    )}
                   </div>
 
-                  {selectedIsAudio ? (
+                  {selectedIsLocalUpload ? (
+                    <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 p-3.5 sm:p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200 leading-relaxed space-y-3">
+                      <div className="space-y-1">
+                        <p className="font-bold">এই ফাইলটি আগের লোকাল সার্ভারে সেভ হয়েছিল — তাই Netlify-তে নেই</p>
+                        <p className="text-xs leading-relaxed">
+                          PDF-টি <strong>Google Drive</strong>-এ আপলোড করো → Share → <strong>&ldquo;Anyone with the link&rdquo;</strong> দিয়ে লিংক কপি করো।
+                        </p>
+                      </div>
+                      {(selected.authorId === user?.uid || isAdmin) && (
+                        <form onSubmit={handleReplacePdfLink} className="space-y-2 pt-2 border-t border-amber-200/80 dark:border-amber-800/60">
+                          <label className="block text-xs font-semibold">
+                            এখানেই নতুন Google Drive / PDF লিংক বসিয়ে ঠিক করো:
+                          </label>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="url"
+                              required
+                              value={replacePdfInput}
+                              onChange={(e) => setReplacePdfInput(e.target.value)}
+                              placeholder="https://drive.google.com/file/d/.../view"
+                              className="flex-1 min-w-0 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
+                            />
+                            <button
+                              type="submit"
+                              disabled={replacingPdf}
+                              className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                              {replacingPdf ? 'সেভ হচ্ছে...' : 'লিংক আপডেট করো'}
+                            </button>
+                          </div>
+                          {replacePdfError && (
+                            <p className="text-xs font-medium text-rose-700 dark:text-rose-400">{replacePdfError}</p>
+                          )}
+                        </form>
+                      )}
+                    </div>
+                  ) : selectedIsAudio ? (
                     <audio
                       src={selected.pdfUrl}
                       controls
@@ -1277,12 +1361,19 @@ export function SuggestionsView() {
                         </button>
                       )}
                     </div>
-                    {pdfUrl && isAudioUrl(pdfUrl) && (
+                    {pdfUrl && isGoogleDriveUrl(pdfUrl) ? (
+                      <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
+                        ✓ Google Drive লিংক শনাক্ত হয়েছে — Netlify ও সব ব্রাউজারে চলবে!
+                      </p>
+                    ) : pdfUrl && isAudioUrl(pdfUrl) ? (
                       <audio src={pdfUrl} controls preload="metadata" className="w-full pt-1" />
-                    )}
-                    {pdfUrl && !isAudioUrl(pdfUrl) && pdfName && (
+                    ) : pdfUrl && !isAudioUrl(pdfUrl) && pdfName ? (
                       <p className="text-[11px] font-medium text-teal-700 dark:text-teal-400 truncate">
                         সংযুক্ত ({getFileExtLabel(pdfUrl, pdfName)}): {pdfName}
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        টিপস: Google Drive-এ আপলোড → Share → &ldquo;Anyone with the link&rdquo; দিয়ে লিংক পেস্ট করো।
                       </p>
                     )}
                   </div>

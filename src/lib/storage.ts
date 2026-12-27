@@ -1,6 +1,3 @@
-import { getDownloadURL, getStorage, ref, uploadBytesResumable } from 'firebase/storage';
-import { initializeApp, getApps } from 'firebase/app';
-import firebaseConfig from '../../firebase-applet-config.json';
 import { auth } from './firebase';
 
 export type UploadFolder = 'pdfs' | 'photos' | 'videos' | 'audio' | 'files';
@@ -10,96 +7,80 @@ export interface UploadedAsset {
   name: string;
   size: number;
   mimeType: string;
-  source: 'firebase' | 'server';
+  source: 'netlify' | 'cloudinary' | 'firebase' | 'server';
 }
 
-function getStorageInstance() {
-  const app = getApps()[0] || initializeApp(firebaseConfig);
-  return getStorage(app);
+const CLOUDINARY_CLOUD_NAME = String(import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || '').trim();
+const CLOUDINARY_UPLOAD_PRESET = String(import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
+
+export function isCloudinaryConfigured(): boolean {
+  return Boolean(CLOUDINARY_CLOUD_NAME && CLOUDINARY_UPLOAD_PRESET);
 }
 
-async function uploadViaServerApi(
-  file: File,
-  onProgress?: (pct: number) => void
-): Promise<UploadedAsset> {
-  const idToken = await auth.currentUser?.getIdToken().catch(() => '');
-  if (!idToken) {
-    throw new Error('ফাইল আপলোড করতে আগে গুগল দিয়ে লগইন করো।');
+const MIME_TO_EXT: Record<string, string> = {
+  'application/pdf': '.pdf',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif',
+  'image/avif': '.avif',
+  'video/mp4': '.mp4',
+  'video/webm': '.webm',
+  'video/quicktime': '.mov',
+  'video/3gpp': '.3gp',
+  'audio/mpeg': '.mp3',
+  'audio/mp3': '.mp3',
+  'audio/mp4': '.m4a',
+  'audio/x-m4a': '.m4a',
+  'audio/wav': '.wav',
+  'audio/ogg': '.ogg',
+  'audio/aac': '.aac',
+  'audio/webm': '.weba',
+  'text/plain': '.txt',
+  'text/csv': '.csv',
+  'text/markdown': '.md',
+  'application/msword': '.doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+  'application/vnd.ms-powerpoint': '.ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+  'application/vnd.ms-excel': '.xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+  'application/epub+zip': '.epub',
+  'application/zip': '.zip',
+  'application/x-zip-compressed': '.zip',
+};
+
+const BLOCKED_EXTENSIONS = new Set([
+  '.html', '.htm', '.xhtml', '.svg', '.xml', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx',
+  '.php', '.py', '.sh', '.exe', '.msi', '.bat', '.cmd', '.vbs', '.ps1', '.jar', '.apk', '.dll',
+]);
+
+function buildSafeStorageFileName(file: File): string {
+  const rawName = (file.name || 'file').trim();
+  const lastDot = rawName.lastIndexOf('.');
+  let ext = lastDot > 0 ? rawName.slice(lastDot).toLowerCase().replace(/[^.a-z0-9]/g, '') : '';
+  const baseRaw = lastDot > 0 ? rawName.slice(0, lastDot) : rawName;
+  const safeBase = baseRaw.replace(/[^a-zA-Z0-9_\-]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '').slice(0, 50) || 'study_file';
+  if (!ext || ext === '.') {
+    ext = MIME_TO_EXT[(file.type || '').toLowerCase()] || '';
   }
-
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/uploads', true);
-    xhr.setRequestHeader('Authorization', `Bearer ${idToken}`);
-    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
-    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
-
-    xhr.upload.onprogress = (ev) => {
-      if (ev.lengthComputable && onProgress) {
-        onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
-      }
-    };
-
-    xhr.onload = () => {
-      const contentType = (xhr.getResponseHeader('Content-Type') || '').toLowerCase();
-      const isJson = contentType.includes('application/json');
-
-      if (xhr.status >= 200 && xhr.status < 300 && isJson) {
-        try {
-          const data = JSON.parse(xhr.responseText);
-          if (data?.url) {
-            if (onProgress) onProgress(100);
-            resolve({
-              url: String(data.url),
-              name: String(data.name || file.name).slice(0, 120),
-              size: Number(data.size || file.size),
-              mimeType: String(data.mimeType || file.type || 'application/octet-stream'),
-              source: 'server',
-            });
-            return;
-          }
-        } catch {
-          // fall through
-        }
-      }
-
-      if (!isJson || xhr.status === 404 || xhr.status === 405) {
-        reject(
-          new Error(
-            'এই হোস্টিংয়ে সরাসরি ফাইল আপলোড সার্ভার চালু নেই—অনুগ্রহ করে PDF-টি Google Drive-এ আপলোড করে লিংক দাও অথবা Firebase Storage চালু করো।'
-          )
-        );
-        return;
-      }
-
-      try {
-        const errData = JSON.parse(xhr.responseText);
-        reject(new Error(errData?.error || 'ফাইল আপলোড করা যায়নি। আবার চেষ্টা করো।'));
-      } catch {
-        reject(new Error('ফাইল আপলোড করতে সমস্যা হয়েছে।'));
-      }
-    };
-
-    xhr.onerror = () => {
-      reject(new Error('ইন্টারনেট সংযোগে সমস্যা হয়েছে। একটু পরে আবার চেষ্টা করো।'));
-    };
-
-    xhr.send(file);
-  });
+  return `${safeBase}${ext}`;
 }
 
 function getMaxBytesForFolder(folder: UploadFolder): { max: number; labelBn: string } {
+  const usingCloudinary = isCloudinaryConfigured();
   switch (folder) {
     case 'photos':
       return { max: 10 * 1024 * 1024, labelBn: '১০ MB' };
     case 'videos':
-      return { max: 35 * 1024 * 1024, labelBn: '৩৫ MB' };
+      return { max: usingCloudinary ? 35 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '৩৫ MB' : '২০ MB' };
     case 'audio':
-      return { max: 20 * 1024 * 1024, labelBn: '২০ MB' };
+      return { max: usingCloudinary ? 15 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '১৫ MB' : '২০ MB' };
     case 'pdfs':
-      return { max: 25 * 1024 * 1024, labelBn: '২৫ MB' };
+      return { max: usingCloudinary ? 10 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '১০ MB' : '২০ MB' };
     default:
-      return { max: 35 * 1024 * 1024, labelBn: '৩৫ MB' };
+      return { max: usingCloudinary ? 10 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '১০ MB' : '২০ MB' };
   }
 }
 
@@ -118,6 +99,256 @@ export function detectFileKind(file: File): 'image' | 'video' | 'audio' | 'file'
   return 'file';
 }
 
+function decodeStoragePath(raw: string): string {
+  const withoutQuery = raw.split('?')[0];
+  try {
+    return decodeURIComponent(withoutQuery);
+  } catch {
+    return withoutQuery;
+  }
+}
+
+function uploadViaCloudinary(
+  file: File,
+  folder: UploadFolder,
+  contentType: string,
+  onProgress?: (pct: number) => void
+): Promise<UploadedAsset> {
+  const resourceType =
+    folder === 'photos'
+      ? 'image'
+      : folder === 'videos' || folder === 'audio'
+      ? 'video'
+      : 'raw';
+  const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(CLOUDINARY_CLOUD_NAME)}/${resourceType}/upload`;
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('upload_preset', CLOUDINARY_UPLOAD_PRESET);
+  formData.append('folder', `ssc_study_assets/${folder}`);
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', endpoint, true);
+
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && onProgress) {
+        onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      try {
+        const data = JSON.parse(xhr.responseText || '{}') as {
+          secure_url?: string;
+          original_filename?: string;
+          bytes?: number;
+          error?: { message?: string };
+        };
+        if (xhr.status >= 200 && xhr.status < 300 && data.secure_url) {
+          if (onProgress) onProgress(100);
+          resolve({
+            url: data.secure_url,
+            name: (file.name || data.original_filename || 'file').slice(0, 120),
+            size: Number(data.bytes || file.size),
+            mimeType: contentType,
+            source: 'cloudinary',
+          });
+          return;
+        }
+        const rawErr = (data?.error?.message || '').toLowerCase();
+        if (rawErr.includes('preset')) {
+          reject(
+            new Error(
+              'Cloudinary Upload Preset সঠিক নয় বা Unsigned করা হয়নি। Settings → Upload → Preset-টি Unsigned করো।'
+            )
+          );
+          return;
+        }
+        if (rawErr.includes('file size')) {
+          reject(new Error('ফাইলটি Cloudinary ফ্রি লিমিটের চেয়ে বড়। ছোট ফাইল দাও অথবা Google Drive লিংক ব্যবহার করো।'));
+          return;
+        }
+        reject(new Error(data?.error?.message || 'Cloudinary-তে ফাইল আপলোড করা যায়নি।'));
+      } catch {
+        reject(new Error('ফাইল আপলোড করতে সমস্যা হয়েছে। আবার চেষ্টা করো।'));
+      }
+    };
+
+    xhr.onerror = () => {
+      reject(new Error('ইন্টারনেট সংযোগে সমস্যা হয়েছে। একটু পরে আবার চেষ্টা করো।'));
+    };
+
+    xhr.send(formData);
+  });
+}
+
+const SINGLE_UPLOAD_THRESHOLD = 3 * 1024 * 1024; // 3 MB single request
+const CHUNK_BYTES = 2.5 * 1024 * 1024; // 2.5 MB per chunk (well inside Netlify's 4.5 MB limit)
+
+function normalizeAbsoluteAssetUrl(rawUrl: string): string {
+  if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
+  if (rawUrl.startsWith('/') && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}${rawUrl}`;
+  }
+  return rawUrl;
+}
+
+function sendBinaryXhr(
+  endpoint: string,
+  body: Blob | File,
+  headers: Record<string, string>,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<{ status: number; responseText: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', endpoint, true);
+    for (const [k, v] of Object.entries(headers)) {
+      xhr.setRequestHeader(k, v);
+    }
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && onProgress) {
+        onProgress(ev.loaded, ev.total);
+      }
+    };
+    xhr.onload = () => {
+      resolve({ status: xhr.status, responseText: xhr.responseText || '' });
+    };
+    xhr.onerror = () => {
+      reject(new Error('ইন্টারনেট সংযোগে সমস্যা হয়েছে। একটু পরে আবার চেষ্টা করো।'));
+    };
+    xhr.send(body);
+  });
+}
+
+async function uploadViaBuiltinStorage(
+  file: File,
+  safeName: string,
+  contentType: string,
+  onProgress?: (pct: number) => void
+): Promise<UploadedAsset> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error('ফাইল আপলোড করতে আগে গুগল দিয়ে লগইন করো।');
+  }
+  const idToken = await user.getIdToken();
+  const displayName = (file.name || safeName).slice(0, 120);
+
+  // Fast single-shot upload for files <= 3 MB
+  if (file.size <= SINGLE_UPLOAD_THRESHOLD) {
+    const res = await sendBinaryXhr(
+      '/api/files/upload',
+      file,
+      {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': contentType,
+        'X-File-Name': encodeURIComponent(displayName),
+      },
+      (loaded, total) => {
+        if (onProgress && total > 0) {
+          onProgress(Math.min(99, Math.round((loaded / total) * 100)));
+        }
+      }
+    );
+    let data: { url?: string; name?: string; size?: number; mimeType?: string; error?: string } = {};
+    try {
+      data = JSON.parse(res.responseText) as typeof data;
+    } catch {
+      throw new Error('ফাইল আপলোড সার্ভারটি প্রস্তুত নয়। Netlify-তে সর্বশেষ কোড Deploy হয়েছে কিনা দেখে নাও।');
+    }
+    if (res.status < 200 || res.status >= 300 || !data.url) {
+      throw new Error(data.error || 'ফাইল আপলোড করতে সমস্যা হয়েছে। আবার চেষ্টা করো।');
+    }
+    if (onProgress) onProgress(100);
+    return {
+      url: normalizeAbsoluteAssetUrl(data.url),
+      name: data.name || displayName,
+      size: Number(data.size || file.size),
+      mimeType: data.mimeType || contentType,
+      source: 'netlify',
+    };
+  }
+
+  // Automatic chunked upload for larger files (3 MB – 20 MB)
+  const totalChunks = Math.ceil(file.size / CHUNK_BYTES);
+  const initResp = await fetch('/api/files/init', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: displayName,
+      size: file.size,
+      mimeType: contentType,
+      totalChunks,
+    }),
+  });
+  let initData: { id?: string; error?: string } = {};
+  try {
+    initData = (await initResp.json()) as typeof initData;
+  } catch {
+    throw new Error('ফাইল আপলোড সার্ভারটি প্রস্তুত নয়। Netlify-তে সর্বশেষ কোড Deploy হয়েছে কিনা দেখে নাও।');
+  }
+  if (!initResp.ok || !initData.id) {
+    throw new Error(initData.error || 'ফাইল আপলোড শুরু করা যায়নি।');
+  }
+
+  const uploadId = initData.id;
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * CHUNK_BYTES;
+    const end = Math.min(file.size, start + CHUNK_BYTES);
+    const slice = file.slice(start, end);
+    const chunkRes = await sendBinaryXhr(
+      `/api/files/chunk?id=${encodeURIComponent(uploadId)}&index=${i}`,
+      slice,
+      {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/octet-stream',
+      },
+      (loaded) => {
+        if (onProgress) {
+          onProgress(Math.min(96, Math.round(((start + loaded) / file.size) * 100)));
+        }
+      }
+    );
+    let chunkData: { ok?: boolean; error?: string } = {};
+    try {
+      chunkData = JSON.parse(chunkRes.responseText) as typeof chunkData;
+    } catch {
+      throw new Error('ফাইলের একটি অংশ আপলোড হতে সমস্যা হয়েছে। আবার চেষ্টা করো।');
+    }
+    if (chunkRes.status < 200 || chunkRes.status >= 300 || !chunkData.ok) {
+      throw new Error(chunkData.error || 'ফাইলের একটি অংশ আপলোড করা যায়নি।');
+    }
+  }
+
+  const finResp = await fetch('/api/files/finalize', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ id: uploadId }),
+  });
+  let finData: { url?: string; name?: string; size?: number; mimeType?: string; error?: string } = {};
+  try {
+    finData = (await finResp.json()) as typeof finData;
+  } catch {
+    throw new Error('ফাইল সম্পূর্ণ করতে সমস্যা হয়েছে। আবার চেষ্টা করো।');
+  }
+  if (!finResp.ok || !finData.url) {
+    throw new Error(finData.error || 'ফাইল সম্পূর্ণ করতে সমস্যা হয়েছে।');
+  }
+  if (onProgress) onProgress(100);
+  return {
+    url: normalizeAbsoluteAssetUrl(finData.url),
+    name: finData.name || displayName,
+    size: Number(finData.size || file.size),
+    mimeType: finData.mimeType || contentType,
+    source: 'netlify',
+  };
+}
+
 export async function uploadStudyAsset(
   file: File,
   folder: UploadFolder,
@@ -134,70 +365,37 @@ export async function uploadStudyAsset(
     throw new Error('খালি ফাইল আপলোড করা যাবে না।');
   }
 
-  // First try Firebase Storage with a short timeout guard; seamlessly fall back to authenticated /api/uploads
-  const safeName = file.name.replace(/[^a-zA-Z0-9._\-]/g, '_').slice(0, 80);
-  const path = `study_assets/${folder}/${Date.now()}_${safeName}`;
-  try {
-    const storage = getStorageInstance();
-    const storageRef = ref(storage, path);
-    const task = uploadBytesResumable(storageRef, file, {
-      contentType: file.type || undefined,
-    });
-
-    const url = await new Promise<string>((resolve, reject) => {
-      const stallTimer = window.setTimeout(() => {
-        try {
-          task.cancel();
-        } catch {
-          // ignore
-        }
-        reject(new Error('firebase_storage_timeout'));
-      }, 15000);
-
-      task.on(
-        'state_changed',
-        (snapshot) => {
-          if (snapshot.bytesTransferred > 0) {
-            window.clearTimeout(stallTimer);
-          }
-          if (onProgress && snapshot.totalBytes > 0) {
-            onProgress(Math.min(99, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100)));
-          }
-        },
-        (err) => {
-          window.clearTimeout(stallTimer);
-          reject(err);
-        },
-        async () => {
-          window.clearTimeout(stallTimer);
-          try {
-            const downloadUrl = await getDownloadURL(task.snapshot.ref);
-            resolve(downloadUrl);
-          } catch (e) {
-            reject(e);
-          }
-        }
-      );
-    });
-
-    if (onProgress) onProgress(100);
-    return {
-      url,
-      name: file.name.slice(0, 120),
-      size: file.size,
-      mimeType: file.type || 'application/octet-stream',
-      source: 'firebase',
-    };
-  } catch {
-    return uploadViaServerApi(file, onProgress);
+  const lowerName = (file.name || '').toLowerCase();
+  const dotIdx = lowerName.lastIndexOf('.');
+  const rawExt = dotIdx > 0 ? lowerName.slice(dotIdx) : '';
+  if (rawExt && BLOCKED_EXTENSIONS.has(rawExt)) {
+    throw new Error('নিরাপত্তার কারণে এই ধরনের স্ক্রিপ্ট বা অ্যাপ ফাইল আপলোড করা যাবে না।');
   }
+
+  const safeName = buildSafeStorageFileName(file);
+  const contentType =
+    file.type ||
+    (safeName.endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+
+  // 1) Optional Cloudinary direct upload if explicitly configured via env vars
+  if (isCloudinaryConfigured()) {
+    return uploadViaCloudinary(file, folder, contentType, onProgress);
+  }
+
+  // 2) Zero-setup built-in storage (Netlify Blobs in production, Express disk locally)
+  return uploadViaBuiltinStorage(file, safeName, contentType, onProgress);
+}
+
+export function isLocalServerUploadUrl(raw?: string): boolean {
+  if (!raw) return false;
+  return raw.trim().startsWith('/api/uploads/');
 }
 
 export function isSafeHttpUrl(raw?: string): boolean {
   if (!raw) return false;
   const trimmed = raw.trim();
   if (/[\u0000-\u001F\s]/.test(trimmed)) return false;
-  // Allow our verified server upload path
+  // Allow legacy server upload paths so existing records still render a helpful replacement notice
   if (/^\/api\/uploads\/[a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+$/.test(trimmed)) {
     return true;
   }
@@ -212,48 +410,62 @@ export function isSafeHttpUrl(raw?: string): boolean {
 export function isDirectVideoUrl(raw?: string): boolean {
   if (!raw || !isSafeHttpUrl(raw)) return false;
   const trimmed = raw.trim();
+  const decoded = decodeStoragePath(trimmed);
   return (
-    /\.(mp4|webm|mov|m4v|3gp|mkv|avi|ogv)(\?.*)?$/i.test(trimmed) ||
-    (trimmed.includes('firebasestorage.googleapis.com') && /\/videos\//i.test(trimmed))
+    /\.(mp4|webm|mov|m4v|3gp|mkv|avi|ogv)$/i.test(decoded) ||
+    (trimmed.includes('firebasestorage.googleapis.com') && /\/videos\//i.test(decoded))
   );
 }
 
 export function isAudioUrl(raw?: string): boolean {
   if (!raw || !isSafeHttpUrl(raw)) return false;
   const trimmed = raw.trim();
+  const decoded = decodeStoragePath(trimmed);
   return (
-    /\.(mp3|m4a|wav|ogg|aac|flac|opus|weba)(\?.*)?$/i.test(trimmed) ||
-    (trimmed.includes('firebasestorage.googleapis.com') && /\/audio\//i.test(trimmed))
+    /\.(mp3|m4a|wav|ogg|aac|flac|opus|weba)$/i.test(decoded) ||
+    (trimmed.includes('firebasestorage.googleapis.com') && /\/audio\//i.test(decoded))
   );
 }
 
 export function isImageUrl(raw?: string): boolean {
   if (!raw || !isSafeHttpUrl(raw)) return false;
   const trimmed = raw.trim();
+  const decoded = decodeStoragePath(trimmed);
   return (
-    /\.(jpg|jpeg|png|webp|gif|bmp|avif|heic|heif)(\?.*)?$/i.test(trimmed) ||
-    (trimmed.includes('firebasestorage.googleapis.com') && /\/photos\//i.test(trimmed))
+    /\.(jpg|jpeg|png|webp|gif|bmp|avif|heic|heif)$/i.test(decoded) ||
+    (trimmed.includes('firebasestorage.googleapis.com') && /\/photos\//i.test(decoded))
   );
 }
 
 export function isPdfUrl(raw?: string, fileName?: string): boolean {
   if (!raw || !isSafeHttpUrl(raw)) return false;
-  if (/\.pdf(\?.*)?$/i.test(raw.trim())) return true;
+  const decoded = decodeStoragePath(raw.trim());
+  if (/\.pdf$/i.test(decoded)) return true;
   if (fileName && /\.pdf$/i.test(fileName.trim())) return true;
   return false;
 }
 
-export function isGoogleDriveUrl(raw?: string): boolean {
-  if (!raw || !isSafeHttpUrl(raw)) return false;
+export function getGoogleDriveFileId(raw?: string): string | null {
+  if (!raw || !isSafeHttpUrl(raw)) return null;
   const trimmed = raw.trim();
-  return (
-    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/.test(trimmed) ||
-    /drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/.test(trimmed)
-  );
+  const patterns = [
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/,
+    /drive\.google\.com\/open\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/,
+    /drive\.google\.com\/uc\?(?:[^#]*&)?id=([a-zA-Z0-9_-]+)/,
+  ];
+  for (const rx of patterns) {
+    const match = trimmed.match(rx);
+    if (match?.[1]) return match[1];
+  }
+  return null;
+}
+
+export function isGoogleDriveUrl(raw?: string): boolean {
+  return Boolean(getGoogleDriveFileId(raw));
 }
 
 export function getFileExtLabel(url?: string, fileName?: string): string {
-  const source = (fileName || url || '').split('?')[0];
+  const source = decodeStoragePath(fileName || url || '');
   const parts = source.split('.');
   if (parts.length < 2) return 'FILE';
   const ext = parts[parts.length - 1].toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
@@ -262,40 +474,56 @@ export function getFileExtLabel(url?: string, fileName?: string): string {
 
 export function toDrivePreviewUrl(raw?: string): string | null {
   if (!raw || !isSafeHttpUrl(raw)) return null;
-  const trimmed = raw.trim();
-  const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (driveMatch?.[1]) {
-    return `https://drive.google.com/file/d/${driveMatch[1]}/preview`;
+  const fileId = getGoogleDriveFileId(raw);
+  if (fileId) {
+    return `https://drive.google.com/file/d/${fileId}/preview`;
   }
-  const openMatch = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
-  if (openMatch?.[1]) {
-    return `https://drive.google.com/file/d/${openMatch[1]}/preview`;
-  }
-  if (/\.pdf(\?.*)?$/i.test(trimmed)) {
-    return trimmed;
+  const decoded = decodeStoragePath(raw.trim());
+  if (/\.pdf$/i.test(decoded)) {
+    return raw.trim();
   }
   return null;
+}
+
+export function toDriveViewUrl(raw?: string): string | null {
+  const fileId = getGoogleDriveFileId(raw);
+  if (!fileId) return null;
+  return `https://drive.google.com/file/d/${fileId}/view`;
+}
+
+export function toDriveDownloadUrl(raw?: string): string | null {
+  const fileId = getGoogleDriveFileId(raw);
+  if (!fileId) return null;
+  return `https://drive.google.com/uc?export=download&id=${fileId}`;
+}
+
+export function toDownloadUrl(raw?: string): string {
+  if (!raw) return '';
+  const trimmed = raw.trim();
+  const driveDl = toDriveDownloadUrl(trimmed);
+  if (driveDl) return driveDl;
+  if (trimmed.includes('/api/files/')) {
+    return `${trimmed}${trimmed.includes('?') ? '&' : '?'}download=1`;
+  }
+  return trimmed;
 }
 
 export function isRemotePdfUrl(raw?: string): boolean {
   if (!raw || !isSafeHttpUrl(raw)) return false;
   const trimmed = raw.trim();
-  return /^https?:\/\//i.test(trimmed) && /\.pdf(\?.*)?$/i.test(trimmed);
+  return /^https?:\/\//i.test(trimmed) && /\.pdf$/i.test(decodeStoragePath(trimmed));
 }
 
 export function toPdfViewerUrl(raw?: string): string | null {
   if (!raw || !isSafeHttpUrl(raw)) return null;
+  const fileId = getGoogleDriveFileId(raw);
+  if (fileId) {
+    return `https://drive.google.com/file/d/${fileId}/preview`;
+  }
   const trimmed = raw.trim();
-  const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
-  if (driveMatch?.[1]) {
-    return `https://drive.google.com/file/d/${driveMatch[1]}/preview`;
-  }
-  const openMatch = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
-  if (openMatch?.[1]) {
-    return `https://drive.google.com/file/d/${openMatch[1]}/preview`;
-  }
-  // Use Google Docs PDF Viewer for public HTTPS PDFs so Android/iOS mobile browsers render pages inline reliably
-  if (/^https?:\/\//i.test(trimmed) && /\.pdf(\?.*)?$/i.test(trimmed)) {
+  const decoded = decodeStoragePath(trimmed);
+  // Use Google Docs PDF Viewer for public HTTPS PDFs (including Firebase Storage URLs) as reliable fallback
+  if (/^https?:\/\//i.test(trimmed) && /\.pdf$/i.test(decoded)) {
     return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(trimmed)}`;
   }
   if (/^\/api\/uploads\/[a-zA-Z0-9_\-]+\.pdf$/i.test(trimmed)) {
