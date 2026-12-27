@@ -305,7 +305,7 @@ export function StudyToolsSection() {
   return (
     <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
       {/* Header & Tool Switcher */}
-      <div className="border-b border-slate-200 dark:border-slate-800 px-6 py-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div className="border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-4 sm:py-5 flex flex-col md:flex-row md:items-center justify-between gap-3.5 sm:gap-4">
         <div>
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
             স্মার্ট স্টাডি টুলস
@@ -357,16 +357,16 @@ export function StudyToolsSection() {
 
       {/* TAB 1: SSC GPA Calculator */}
       {tab === 'gpa' && (
-        <div className="p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="p-4 sm:p-6 grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
           <div className="lg:col-span-8 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1 max-w-full overflow-x-auto no-scrollbar scroll-touch">
                 {(['Science', 'Commerce', 'Humanities'] as const).map((g) => (
                   <button
                     key={g}
                     type="button"
                     onClick={() => switchGroup(g)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-semibold cursor-pointer ${
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
                       group === g
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400'
@@ -414,10 +414,10 @@ export function StudyToolsSection() {
                             prev.map((r) => (r.id === row.id ? { ...r, marks: val } : r))
                           );
                         }}
-                        className="w-16 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-center font-mono-num text-sm font-semibold focus:border-teal-600 focus:outline-none"
+                        className="w-14 sm:w-16 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 sm:px-2 py-1 text-center font-mono-num text-base sm:text-sm font-semibold focus:border-teal-600 focus:outline-none"
                       />
                       <span
-                        className={`w-12 text-right font-mono-num text-xs font-bold ${
+                        className={`w-11 sm:w-12 text-right font-mono-num text-[11px] sm:text-xs font-bold ${
                           gp === 0
                             ? 'text-rose-600 dark:text-rose-400'
                             : gp === 5
@@ -481,7 +481,7 @@ export function StudyToolsSection() {
 
       {/* TAB 2: Weekly Study Routine */}
       {tab === 'routine' && (
-        <div className="p-6 space-y-4">
+        <div className="p-4 sm:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">রেডি রুটিন:</span>
@@ -506,11 +506,11 @@ export function StudyToolsSection() {
             </button>
           </div>
 
-          <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
+          <div className="overflow-x-auto scroll-touch rounded-lg border border-slate-200 dark:border-slate-800">
             <table className="w-full text-left text-xs">
               <thead className="bg-slate-50 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                 <tr>
-                  <th className="px-4 py-3 font-semibold whitespace-nowrap">দিন</th>
+                  <th className="px-3 sm:px-4 py-3 font-semibold whitespace-nowrap">দিন</th>
                   <th className="px-3 py-3 font-semibold">সকাল</th>
                   <th className="px-3 py-3 font-semibold">বিকেল / সন্ধ্যা</th>
                   <th className="px-3 py-3 font-semibold">রাত</th>
@@ -519,7 +519,7 @@ export function StudyToolsSection() {
               <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                 {routine.map((r, idx) => (
                   <tr key={r.day}>
-                    <td className="px-4 py-2.5 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
+                    <td className="px-3 sm:px-4 py-2.5 font-bold text-slate-800 dark:text-slate-200 whitespace-nowrap">
                       {r.day}
                     </td>
                     {(['morning', 'evening', 'night'] as const).map((field) => (
@@ -528,7 +528,7 @@ export function StudyToolsSection() {
                           type="text"
                           value={r[field]}
                           onChange={(e) => updateRoutineCell(idx, field, e.target.value)}
-                          className="w-full rounded-md bg-transparent px-2 py-1.5 text-xs text-slate-700 dark:text-slate-200 focus:bg-slate-100 dark:focus:bg-slate-800 focus:outline-none"
+                          className="w-full rounded-md bg-transparent px-2 py-1.5 text-base sm:text-xs text-slate-700 dark:text-slate-200 focus:bg-slate-100 dark:focus:bg-slate-800 focus:outline-none"
                         />
                       </td>
                     ))}
@@ -545,7 +545,7 @@ export function StudyToolsSection() {
 
       {/* TAB 3: Formula Flashcards */}
       {tab === 'flashcards' && activeCard && (
-        <div className="p-6 space-y-5">
+        <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1 overflow-x-auto no-scrollbar scroll-touch max-w-full">
               {fcSubjects.map((s) => (
@@ -587,12 +587,12 @@ export function StudyToolsSection() {
           <button
             type="button"
             onClick={() => setFlipped((f) => !f)}
-            className="w-full min-h-[210px] rounded-xl border-2 border-dashed border-teal-600/40 dark:border-teal-500/40 bg-slate-50 dark:bg-slate-800/50 hover:border-teal-600 p-8 flex flex-col items-center justify-center text-center gap-3 transition-colors cursor-pointer"
+            className="w-full min-h-[175px] sm:min-h-[210px] rounded-xl border-2 border-dashed border-teal-600/40 dark:border-teal-500/40 bg-slate-50 dark:bg-slate-800/50 hover:border-teal-600 p-5 sm:p-8 flex flex-col items-center justify-center text-center gap-3 transition-colors cursor-pointer"
           >
             <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
               {activeCard.subject} · {flipped ? 'উত্তর ও সূত্র' : 'প্রশ্ন (উত্তর দেখতে ক্লিক করো)'}
             </p>
-            <p className="font-display text-xl sm:text-2xl font-bold text-slate-900 dark:text-slate-50 max-w-xl leading-snug">
+            <p className="font-display text-lg sm:text-2xl font-bold text-slate-900 dark:text-slate-50 max-w-xl leading-snug">
               {flipped ? activeCard.back : activeCard.front}
             </p>
             {flipped && (
@@ -602,11 +602,11 @@ export function StudyToolsSection() {
             )}
           </button>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
             <span className="font-mono-num text-xs font-semibold text-slate-500 dark:text-slate-400">
               কার্ড {(fcIdx % filteredDeck.length) + 1} / {filteredDeck.length}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => {

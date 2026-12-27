@@ -24,6 +24,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidConvId(id) {
+      return id is string && id.size() >= 3 && id.size() <= 260 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUsername(u) {
+      return u is string && u.size() >= 3 && u.size() <= 24 && u.matches('^[a-z0-9_]{3,24}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -77,11 +85,27 @@ service cloud.firestore {
       );
     }
 
+    // Allows safe http(s), /api/uploads, OR tiny compressed raster data URLs (works reliably on Netlify static hosting)
+    function isValidOptionalPhotoUrl(data, field, maxLen) {
+      return !(field in data) || (
+        data[field] is string &&
+        data[field].size() <= maxLen &&
+        (
+          data[field].size() == 0 ||
+          data[field].matches('^(https?://[^\\s]+|/api/uploads/[a-zA-Z0-9_\\-]+\\.[a-zA-Z0-9]+|data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+)$')
+        )
+      );
+    }
+
     function hasAnySuggestionAttachment(data) {
       return (('pdfUrl' in data) && data.pdfUrl is string && data.pdfUrl.size() > 0)
         || (('imageUrl' in data) && data.imageUrl is string && data.imageUrl.size() > 0)
         || (('videoUrl' in data) && data.videoUrl is string && data.videoUrl.size() > 0)
         || (('extraLink' in data) && data.extraLink is string && data.extraLink.size() > 0);
+    }
+
+    function countOrZero(data, field) {
+      return (field in data && data[field] is int) ? data[field] : 0;
     }
 
     // --- Entity Validation Blueprints (no existing()/diff() inside!) ---
@@ -91,22 +115,175 @@ service cloud.firestore {
           'points', 'quizzesCompleted', 'role', 'status', 'visibility', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio',
-          'points', 'quizzesCompleted', 'role', 'status', 'visibility', 'createdAt', 'updatedAt'
+          'uid', 'displayName', 'username', 'photoURL', 'coverURL',
+          'studentClass', 'targetGroup', 'bio',
+          'points', 'quizzesCompleted', 'followersCount', 'followingCount',
+          'role', 'status', 'visibility', 'createdAt', 'updatedAt'
         ])
         && data.uid is string && data.uid == userId && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
-        && isValidOptionalSafeUrl(data, 'photoURL', 500)
+        && (!( 'username' in data) || data.username == '' || isValidUsername(data.username))
+        && isValidOptionalPhotoUrl(data, 'photoURL', 45000)
+        && isValidOptionalPhotoUrl(data, 'coverURL', 65000)
         && data.studentClass in ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'SSC Batch', 'Mentor']
         && data.targetGroup in ['Science', 'Commerce', 'Humanities', 'General']
         && isValidOptionalString(data, 'bio', 240)
         && data.points is int && data.points >= 0 && data.points <= 1000000
         && data.quizzesCompleted is int && data.quizzesCompleted >= 0 && data.quizzesCompleted <= 100000
+        && (!('followersCount' in data) || (data.followersCount is int && data.followersCount >= 0 && data.followersCount <= 1000000))
+        && (!('followingCount' in data) || (data.followingCount is int && data.followingCount >= 0 && data.followingCount <= 1000000))
         && data.role in ['owner', 'admin', 'member']
         && data.status in ['active', 'removed']
         && data.visibility == 'group'
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
+    }
+
+    function isValidUsernameClaim(data, username) {
+      return data.keys().hasAll(['uid', 'username', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+        && data.uid is string && isValidId(data.uid)
+        && data.username is string && data.username == username && isValidUsername(data.username)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFollowRecord(data, docUid) {
+      return data.keys().hasAll(['uid', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'username', 'photoURL', 'createdAt'])
+        && data.uid is string && data.uid == docUid && isValidId(data.uid)
+        && isValidOptionalString(data, 'displayName', 80)
+        && isValidOptionalString(data, 'username', 24)
+        && isValidOptionalPhotoUrl(data, 'photoURL', 45000)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidConversation(data, convId) {
+      return data.keys().hasAll([
+          'id', 'participants', 'uidA', 'uidB', 'nameA', 'nameB',
+          'lastMessage', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'participants', 'uidA', 'uidB', 'nameA', 'nameB',
+          'photoA', 'photoB', 'lastMessage', 'lastSenderId',
+          'lastSeenMsgA', 'lastSeenMsgB', 'lastReadAtA', 'lastReadAtB',
+          'typingAtA', 'typingAtB',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == convId && isValidConvId(data.id)
+        && data.participants is list && data.participants.size() == 2
+        && data.uidA is string && isValidId(data.uidA)
+        && data.uidB is string && isValidId(data.uidB)
+        && data.uidA != data.uidB
+        && data.uidA in data.participants
+        && data.uidB in data.participants
+        && data.nameA is string && data.nameA.size() >= 1 && data.nameA.size() <= 80
+        && data.nameB is string && data.nameB.size() >= 1 && data.nameB.size() <= 80
+        && isValidOptionalPhotoUrl(data, 'photoA', 45000)
+        && isValidOptionalPhotoUrl(data, 'photoB', 45000)
+        && data.lastMessage is string && data.lastMessage.size() <= 300
+        && isValidOptionalString(data, 'lastSenderId', 128)
+        && isValidOptionalString(data, 'lastSeenMsgA', 128)
+        && isValidOptionalString(data, 'lastSeenMsgB', 128)
+        && (!('lastReadAtA' in data) || (data.lastReadAtA is int && data.lastReadAtA >= 0))
+        && (!('lastReadAtB' in data) || (data.lastReadAtB is int && data.lastReadAtB >= 0))
+        && (!('typingAtA' in data) || (data.typingAtA is int && data.typingAtA >= 0))
+        && (!('typingAtB' in data) || (data.typingAtB is int && data.typingAtB >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data, convId, messageId) {
+      return data.keys().hasAll(['id', 'convId', 'senderId', 'senderName', 'text', 'createdAt'])
+        && data.keys().hasOnly([
+          'id', 'convId', 'senderId', 'senderName', 'senderPhoto', 'text',
+          'replyToId', 'replyToAuthor', 'replyToSnippet', 'createdAt'
+        ])
+        && data.id is string && data.id == messageId && isValidId(data.id)
+        && data.convId is string && data.convId == convId && isValidConvId(data.convId)
+        && data.senderId is string && isValidId(data.senderId)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && isValidOptionalPhotoUrl(data, 'senderPhoto', 45000)
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 1500
+        && isValidOptionalString(data, 'replyToId', 128)
+        && isValidOptionalString(data, 'replyToAuthor', 80)
+        && isValidOptionalString(data, 'replyToSnippet', 180)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidChannelReadState(data, userId) {
+      return data.keys().hasAll(['userId', 'displayName', 'lastReadMsgId', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'photoURL', 'lastReadMsgId', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidOptionalPhotoUrl(data, 'photoURL', 45000)
+        && data.lastReadMsgId is string && data.lastReadMsgId.size() >= 1 && data.lastReadMsgId.size() <= 128
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChannelTypingState(data, userId) {
+      return data.keys().hasAll(['userId', 'displayName', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'displayName', 'photoURL', 'updatedAt'])
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && isValidOptionalPhotoUrl(data, 'photoURL', 45000)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExam(data, examId) {
+      return data.keys().hasAll([
+          'id', 'title', 'subject', 'studentClass', 'durationMinutes',
+          'passPercent', 'questionCount', 'questionsJson', 'status',
+          'submissionsCount', 'authorId', 'authorName', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'title', 'description', 'subject', 'studentClass', 'durationMinutes',
+          'passPercent', 'questionCount', 'questionsJson', 'status',
+          'submissionsCount', 'authorId', 'authorName', 'visibility',
+          'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == examId && isValidId(data.id)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && isValidOptionalString(data, 'description', 400)
+        && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
+        && data.studentClass in ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'SSC Batch', 'All Classes']
+        && data.durationMinutes is int && data.durationMinutes >= 1 && data.durationMinutes <= 180
+        && data.passPercent is int && data.passPercent >= 0 && data.passPercent <= 100
+        && data.questionCount is int && data.questionCount >= 1 && data.questionCount <= 50
+        && data.questionsJson is string && data.questionsJson.size() >= 2 && data.questionsJson.size() <= 40000
+        && data.status in ['live', 'closed']
+        && data.submissionsCount is int && data.submissionsCount >= 0 && data.submissionsCount <= 100000
+        && data.authorId is string && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.visibility == 'group'
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidExamSubmission(data, examId, userId) {
+      return data.keys().hasAll([
+          'id', 'examId', 'userId', 'userName', 'score', 'totalQuestions',
+          'percentage', 'passed', 'durationSeconds', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'examId', 'userId', 'userName', 'userPhoto', 'studentClass',
+          'score', 'totalQuestions', 'percentage', 'passed', 'durationSeconds',
+          'answersJson', 'createdAt'
+        ])
+        && data.id is string && data.id == userId && isValidId(data.id)
+        && data.examId is string && data.examId == examId && isValidId(data.examId)
+        && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80
+        && isValidOptionalPhotoUrl(data, 'userPhoto', 45000)
+        && isValidOptionalString(data, 'studentClass', 40)
+        && data.score is int && data.score >= 0 && data.score <= 50
+        && data.totalQuestions is int && data.totalQuestions >= 1 && data.totalQuestions <= 50
+        && data.score <= data.totalQuestions
+        && data.percentage is int && data.percentage >= 0 && data.percentage <= 100
+        && data.passed is bool
+        && data.durationSeconds is int && data.durationSeconds >= 0 && data.durationSeconds <= 18000
+        && isValidOptionalString(data, 'answersJson', 4000)
+        && data.createdAt is timestamp;
     }
 
     function isValidPrivateInfo(data, userId) {
@@ -150,7 +327,7 @@ service cloud.firestore {
         && data.channelId is string && data.channelId == channelId && isAllowedChannel(data.channelId)
         && data.authorId is string && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
-        && isValidOptionalSafeUrl(data, 'authorPhoto', 500)
+        && isValidOptionalPhotoUrl(data, 'authorPhoto', 45000)
         && isValidOptionalString(data, 'authorClass', 40)
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
         && data.isAiMessage is bool
@@ -181,16 +358,9 @@ service cloud.firestore {
         && data.subject is string && data.subject.size() >= 1 && data.subject.size() <= 60
         && data.studentClass in ['Class 6', 'Class 7', 'Class 8', 'Class 9', 'Class 10', 'SSC Batch', 'All Classes']
         && data.category in [
-          'Suggestion',
-          'CQ / Srijonshil',
-          'MCQ',
-          'Knowledge & Comprehension',
-          'Important CQ/MCQ',
-          'Writing & Grammar',
-          'Board Question',
-          'Model Test',
-          'Short Note',
-          'Formula'
+          'Suggestion', 'CQ / Srijonshil', 'MCQ', 'Knowledge & Comprehension',
+          'Important CQ/MCQ', 'Writing & Grammar', 'Board Question',
+          'Model Test', 'Short Note', 'Formula'
         ]
         && isValidOptionalString(data, 'chapter', 80)
         && data.content is string && data.content.size() <= 6000
@@ -270,7 +440,7 @@ service cloud.firestore {
         && data.id is string && data.id == postId && isValidId(data.id)
         && data.authorId is string && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
-        && isValidOptionalSafeUrl(data, 'authorPhoto', 500)
+        && isValidOptionalPhotoUrl(data, 'authorPhoto', 45000)
         && isValidOptionalString(data, 'authorClass', 40)
         && isValidOptionalString(data, 'subject', 60)
         && data.text is string && data.text.size() <= 3000
@@ -287,8 +457,11 @@ service cloud.firestore {
 
     function isValidPostLike(data, userId) {
       return data.keys().hasAll(['userId', 'createdAt'])
-        && data.keys().hasOnly(['userId', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'userName', 'userPhoto', 'userClass', 'createdAt'])
         && data.userId is string && data.userId == userId && isValidId(data.userId)
+        && isValidOptionalString(data, 'userName', 80)
+        && isValidOptionalPhotoUrl(data, 'userPhoto', 45000)
+        && isValidOptionalString(data, 'userClass', 40)
         && data.createdAt is timestamp;
     }
 
@@ -299,10 +472,29 @@ service cloud.firestore {
         && data.postId is string && data.postId == postId && isValidId(data.postId)
         && data.authorId is string && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
-        && isValidOptionalSafeUrl(data, 'authorPhoto', 500)
+        && isValidOptionalPhotoUrl(data, 'authorPhoto', 45000)
         && isValidOptionalString(data, 'authorClass', 40)
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 800
         && data.createdAt is timestamp;
+    }
+
+    // --- Collection: usernames (unique @handle reservations) ---
+    match /usernames/{username} {
+      allow get: if isValidUsername(username) && isSignedIn();
+      allow list: if false;
+
+      allow create: if isVerifiedUser()
+        && isActiveMember()
+        && isValidUsername(username)
+        && isValidUsernameClaim(incoming(), username)
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+
+      allow delete: if isVerifiedUser()
+        && isValidUsername(username)
+        && (existing().uid == request.auth.uid || isSiteOwner());
     }
 
     // --- Collection: users (public profiles, no PII) ---
@@ -333,7 +525,7 @@ service cloud.firestore {
             && ((userId == request.auth.uid && incoming().role == 'owner' && incoming().status == 'active') ||
                 (userId != request.auth.uid && incoming().role in ['admin', 'member']))
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio',
+              'displayName', 'username', 'photoURL', 'coverURL', 'studentClass', 'targetGroup', 'bio',
               'points', 'quizzesCompleted', 'role', 'status', 'updatedAt'
             ])) ||
           // Tier 2: Admin can remove/restore regular members only
@@ -349,7 +541,7 @@ service cloud.firestore {
             && incoming().role == existing().role
             && (!('status' in existing()) || incoming().status == existing().status)
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio', 'status', 'updatedAt'
+              'displayName', 'username', 'photoURL', 'coverURL', 'studentClass', 'targetGroup', 'bio', 'status', 'updatedAt'
             ])) ||
           // Tier 4: Allow safe one-time downgrade if an old non-owner profile had role == 'owner'
           (isOwner(userId)
@@ -366,7 +558,7 @@ service cloud.firestore {
             && incoming().role == 'owner'
             && incoming().status == 'active'
             && incoming().diff(existing()).affectedKeys().hasOnly([
-              'displayName', 'photoURL', 'studentClass', 'targetGroup', 'bio', 'role', 'status', 'updatedAt'
+              'displayName', 'username', 'photoURL', 'coverURL', 'studentClass', 'targetGroup', 'bio', 'role', 'status', 'updatedAt'
             ])) ||
           // Tier 6: Active profile owner quiz points increment (bounded)
           (isOwner(userId)
@@ -378,13 +570,84 @@ service cloud.firestore {
             ])
             && incoming().points >= existing().points
             && incoming().points <= existing().points + 200
-            && incoming().quizzesCompleted == existing().quizzesCompleted + 1)
+            && incoming().quizzesCompleted == existing().quizzesCompleted + 1) ||
+          // Tier 7: Atomic follower counter increment/decrement tied to /users/{userId}/followers/{request.auth.uid}
+          (isActiveMember()
+            && userId != request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followersCount', 'updatedAt'])
+            && (
+              (incoming().followersCount == countOrZero(existing(), 'followersCount') + 1
+                && !exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid))
+                && existsAfter(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid))) ||
+              (incoming().followersCount == countOrZero(existing(), 'followersCount') - 1
+                && incoming().followersCount >= 0
+                && exists(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid))
+                && !existsAfter(/databases/$(database)/documents/users/$(userId)/followers/$(request.auth.uid)))
+            )) ||
+          // Tier 8: Owner atomic following counter increment/decrement (+/- 1)
+          (isOwner(userId)
+            && isActiveMember()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['followingCount', 'updatedAt'])
+            && (
+              incoming().followingCount == countOrZero(existing(), 'followingCount') + 1 ||
+              (incoming().followingCount == countOrZero(existing(), 'followingCount') - 1 && incoming().followingCount >= 0)
+            ))
         );
 
       allow delete: if isValidId(userId) && (
         (isSiteOwner() && userId != request.auth.uid) ||
         (isAdmin() && existing().role == 'member')
       );
+
+      // --- Subcollection: followers ---
+      match /followers/{followerId} {
+        allow get, list: if isValidId(userId) && isSignedIn() && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(userId)
+          && isValidId(followerId)
+          && isOwner(followerId)
+          && userId != followerId
+          && isValidFollowRecord(incoming(), followerId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.followersCount
+             == countOrZero(get(/databases/$(database)/documents/users/$(userId)).data, 'followersCount') + 1;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(userId)
+          && isValidId(followerId)
+          && isOwner(followerId)
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && getAfter(/databases/$(database)/documents/users/$(userId)).data.followersCount
+             == countOrZero(get(/databases/$(database)/documents/users/$(userId)).data, 'followersCount') - 1;
+      }
+
+      // --- Subcollection: following ---
+      match /following/{targetId} {
+        allow get, list: if isValidId(userId) && isSignedIn() && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(userId)
+          && isValidId(targetId)
+          && isOwner(userId)
+          && userId != targetId
+          && isValidFollowRecord(incoming(), targetId)
+          && incoming().createdAt == request.time;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(userId)
+          && isValidId(targetId)
+          && isOwner(userId);
+      }
 
       // --- Subcollection: private PII (strict owner/site owner only) ---
       match /private/{docId} {
@@ -443,7 +706,7 @@ service cloud.firestore {
       // --- Subcollection: saved/bookmarked notes (strict owner only) ---
       match /bookmarks/{suggestionId} {
         allow get: if isValidId(userId) && isValidId(suggestionId) && isOwner(userId);
-        allow list: if isOwner(userId) && existing().suggestionId is string;
+        allow list: if isOwner(userId);
 
         allow create: if isVerifiedUser()
           && isValidId(userId)
@@ -462,6 +725,136 @@ service cloud.firestore {
           && isValidId(userId)
           && isValidId(suggestionId)
           && isOwner(userId);
+      }
+    }
+
+    // --- Collection: conversations (strictly private 1-to-1 Inbox DMs) ---
+    match /conversations/{convId} {
+      allow get: if isValidConvId(convId) && isSignedIn() && isActiveMember() && request.auth.uid in existing().participants;
+      allow list: if isSignedIn() && isActiveMember() && request.auth.uid in existing().participants;
+
+      allow create: if isVerifiedUser()
+        && isActiveMember()
+        && isValidConvId(convId)
+        && isValidConversation(incoming(), convId)
+        && request.auth.uid in incoming().participants
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isActiveMember()
+        && isValidConvId(convId)
+        && request.auth.uid in existing().participants
+        && isValidConversation(incoming(), convId)
+        && incoming().id == existing().id
+        && incoming().participants == existing().participants
+        && incoming().uidA == existing().uidA
+        && incoming().uidB == existing().uidB
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Message send update (updates updatedAt and clears sender typing)
+          (incoming().updatedAt == request.time
+            && ((request.auth.uid == existing().uidA
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'nameA', 'nameB', 'photoA', 'photoB', 'lastMessage', 'lastSenderId',
+                  'lastSeenMsgA', 'lastReadAtA', 'typingAtA', 'updatedAt'
+                ])) ||
+                (request.auth.uid == existing().uidB
+                && incoming().diff(existing()).affectedKeys().hasOnly([
+                  'nameA', 'nameB', 'photoA', 'photoB', 'lastMessage', 'lastSenderId',
+                  'lastSeenMsgB', 'lastReadAtB', 'typingAtB', 'updatedAt'
+                ])))) ||
+          // Seen receipt / typing indicator heartbeat (does NOT reorder thread updatedAt)
+          (incoming().updatedAt == existing().updatedAt
+            && ((request.auth.uid == existing().uidA
+                && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenMsgA', 'lastReadAtA', 'typingAtA'])) ||
+                (request.auth.uid == existing().uidB
+                && incoming().diff(existing()).affectedKeys().hasOnly(['lastSeenMsgB', 'lastReadAtB', 'typingAtB']))))
+        );
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get: if isValidConvId(convId) && isValidId(messageId) && isSignedIn() && isActiveMember()
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
+        allow list: if isValidConvId(convId) && isSignedIn() && isActiveMember()
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
+
+        allow create: if isVerifiedUser()
+          && isActiveMember()
+          && isValidConvId(convId)
+          && isValidId(messageId)
+          && isValidDirectMessage(incoming(), convId, messageId)
+          && incoming().senderId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/conversations/$(convId))
+          && request.auth.uid in get(/databases/$(database)/documents/conversations/$(convId)).data.participants;
+
+        allow update: if false;
+
+        allow delete: if isVerifiedUser()
+          && isActiveMember()
+          && isValidConvId(convId)
+          && isValidId(messageId)
+          && existing().senderId == request.auth.uid;
+      }
+    }
+
+    // --- Collection: exams (Exam Hall) ---
+    match /exams/{examId} {
+      allow get: if isValidId(examId) && isSignedIn() && isActiveMember();
+      allow list: if isSignedIn() && isActiveMember() && existing().visibility == 'group';
+
+      allow create: if isAdmin()
+        && isValidId(examId)
+        && isValidExam(incoming(), examId)
+        && incoming().authorId == request.auth.uid
+        && incoming().submissionsCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isActiveMember()
+        && isValidId(examId)
+        && isValidExam(incoming(), examId)
+        && incoming().id == existing().id
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'description', 'subject', 'studentClass', 'durationMinutes',
+              'passPercent', 'questionCount', 'questionsJson', 'status', 'updatedAt'
+            ])) ||
+          (existing().status == 'live'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['submissionsCount', 'updatedAt'])
+            && incoming().submissionsCount == existing().submissionsCount + 1
+            && !exists(/databases/$(database)/documents/exams/$(examId)/submissions/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/exams/$(examId)/submissions/$(request.auth.uid)))
+        );
+
+      allow delete: if isAdmin() && isValidId(examId);
+
+      match /submissions/{userId} {
+        allow get, list: if isValidId(examId) && isSignedIn() && isActiveMember();
+
+        allow create: if isVerifiedUser()
+          && isActiveMember()
+          && isValidId(examId)
+          && isValidId(userId)
+          && isOwner(userId)
+          && isValidExamSubmission(incoming(), examId, userId)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/exams/$(examId))
+          && get(/databases/$(database)/documents/exams/$(examId)).data.status == 'live'
+          && getAfter(/databases/$(database)/documents/exams/$(examId)).data.submissionsCount
+             == get(/databases/$(database)/documents/exams/$(examId)).data.submissionsCount + 1;
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(examId) && isValidId(userId);
       }
     }
 
@@ -506,9 +899,43 @@ service cloud.firestore {
         && ((isOwner(existing().authorId) && isActiveMember()) || isAdmin());
     }
 
+    // --- Collection: channels/{channelId}/readState (seen receipts) ---
+    match /channels/{channelId}/readState/{userId} {
+      allow get, list: if isAllowedChannel(channelId) && isSignedIn() && isActiveMember();
+
+      allow create, update: if isVerifiedUser()
+        && isActiveMember()
+        && isAllowedChannel(channelId)
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidChannelReadState(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser()
+        && isAllowedChannel(channelId)
+        && isValidId(userId)
+        && isOwner(userId);
+    }
+
+    // --- Collection: channels/{channelId}/typing (live typing indicator) ---
+    match /channels/{channelId}/typing/{userId} {
+      allow get, list: if isAllowedChannel(channelId) && isSignedIn() && isActiveMember();
+
+      allow create, update: if isVerifiedUser()
+        && isActiveMember()
+        && isAllowedChannel(channelId)
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidChannelTypingState(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isVerifiedUser()
+        && isAllowedChannel(channelId)
+        && isValidId(userId)
+        && isOwner(userId);
+    }
+
     // --- Collection: suggestions ---
-    // Public ('group') suggestions: Owner/Admin only to create, everyone active can read/list.
-    // Private ('private') notes: Created by regular users (or optionally admins), strictly author-only read/list/write/delete.
     match /suggestions/{suggestionId} {
       allow get: if isValidId(suggestionId) && isSignedIn() && isActiveMember() && (
         existing().visibility == 'group' ||
@@ -670,23 +1097,19 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Author edits own post text/subject
           (isOwner(existing().authorId)
             && incoming().likesCount == existing().likesCount
             && incoming().commentsCount == existing().commentsCount
             && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'subject', 'updatedAt'])) ||
-          // Atomic like increment
           (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
             && incoming().likesCount == existing().likesCount + 1
             && !exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
             && existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))) ||
-          // Atomic like decrement
           (incoming().diff(existing()).affectedKeys().hasOnly(['likesCount', 'updatedAt'])
             && incoming().likesCount == existing().likesCount - 1
             && incoming().likesCount >= 0
             && exists(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))
             && !existsAfter(/databases/$(database)/documents/posts/$(postId)/likes/$(request.auth.uid))) ||
-          // Atomic comment counter update (bounded +/- 1)
           (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
             && (
               incoming().commentsCount == existing().commentsCount + 1 ||
@@ -699,8 +1122,7 @@ service cloud.firestore {
         && ((isOwner(existing().authorId) && isActiveMember()) || isAdmin());
 
       match /likes/{userId} {
-        allow get: if isValidId(postId) && isValidId(userId) && isSignedIn() && isActiveMember();
-        allow list: if isSignedIn() && existing().userId == request.auth.uid;
+        allow get, list: if isValidId(postId) && isSignedIn() && isActiveMember();
 
         allow create: if isVerifiedUser()
           && isActiveMember()

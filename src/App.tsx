@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
 import { GraduationCap, Loader2, ShieldAlert } from 'lucide-react';
 import { AdminPanelView } from './components/AdminPanelView';
-import { AiTutorView } from './components/AiTutorView';
 import { AuthProvider, useAuth } from './components/AuthContext';
 import { ChatView } from './components/ChatView';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { ExamHallView } from './components/ExamHallView';
 import { FeedView } from './components/FeedView';
 import { Header } from './components/Header';
 import { HomeView } from './components/HomeView';
+import { InboxView } from './components/InboxView';
 import { LoginGate } from './components/LoginGate';
+import { MemberDirectoryProvider } from './components/MemberDirectoryContext';
 import { OnboardingModal } from './components/OnboardingModal';
 import { ProfileModal } from './components/ProfileModal';
+import { ProfilePageView } from './components/ProfilePageView';
 import { QuizView } from './components/QuizView';
 import { SuggestionsView } from './components/SuggestionsView';
 import { DEFAULT_EXAM_DATE_ISO } from './lib/constants';
@@ -23,6 +26,8 @@ function AppShell() {
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileInitialTab, setProfileInitialTab] = useState<'profile' | 'settings'>('profile');
+  const [viewingProfileUid, setViewingProfileUid] = useState<string | null>(null);
+  const [dmPeerUid, setDmPeerUid] = useState<string | null>(null);
 
   // Persistent user preferences / Settings
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem('ssc_theme') === 'dark');
@@ -94,6 +99,20 @@ function AppShell() {
     setProfileOpen(true);
   }
 
+  function openMemberProfile(uid: string) {
+    setViewingProfileUid(uid);
+    if (activeTab !== 'profile') {
+      navigateTo('profile');
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function openDmWith(uid: string) {
+    setDmPeerUid(uid);
+    navigateTo('inbox');
+  }
+
   if (!authReady) {
     return (
       <div className="min-h-[100dvh] flex flex-col items-center justify-center gap-4 bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-6">
@@ -122,8 +141,8 @@ function AppShell() {
 
   if (isRemoved) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-6">
-        <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
+      <div className="min-h-[100dvh] flex items-center justify-center bg-slate-50 dark:bg-slate-950 p-4 sm:p-6">
+        <div className="max-w-md w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 text-center space-y-4">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-950 text-rose-700 dark:text-rose-400">
             <ShieldAlert className="h-6 w-6" />
           </div>
@@ -155,15 +174,16 @@ function AppShell() {
         onGoBack={handleGoBack}
         onSelectTab={navigateTo}
         onOpenProfile={openProfileOrSettings}
+        onOpenOwnProfile={() => user && openMemberProfile(user.uid)}
       />
 
       {authError && (
-        <div className="bg-rose-50 dark:bg-rose-950/70 border-b border-rose-200 dark:border-rose-900 px-4 py-2.5 text-center text-sm text-rose-800 dark:text-rose-200 flex items-center justify-center gap-3">
-          <span>{authError}</span>
+        <div className="bg-rose-50 dark:bg-rose-950/70 border-b border-rose-200 dark:border-rose-900 px-3.5 sm:px-4 py-2.5 text-center text-xs sm:text-sm text-rose-800 dark:text-rose-200 flex flex-wrap items-center justify-center gap-2 sm:gap-3">
+          <span className="min-w-0 break-words">{authError}</span>
           <button
             type="button"
             onClick={clearAuthError}
-            className="text-xs font-bold underline cursor-pointer"
+            className="text-xs font-bold underline cursor-pointer shrink-0"
           >
             বন্ধ করো
           </button>
@@ -178,15 +198,38 @@ function AppShell() {
             onExamDateChange={setExamDate}
           />
         )}
-        {activeTab === 'feed' && <FeedView />}
-        {activeTab === 'chat' && <ChatView mentionSound={mentionSound} />}
+        {activeTab === 'feed' && <FeedView onSelectProfile={openMemberProfile} />}
+        {activeTab === 'chat' && (
+          <ChatView mentionSound={mentionSound} onSelectProfile={openMemberProfile} />
+        )}
+        {activeTab === 'inbox' && (
+          <InboxView
+            initialPeerUid={dmPeerUid}
+            onClearInitialPeer={() => setDmPeerUid(null)}
+            onSelectProfile={openMemberProfile}
+          />
+        )}
+        {activeTab === 'exam' && (
+          <ExamHallView
+            onOpenPracticeQuiz={() => navigateTo('quiz')}
+            onSelectProfile={openMemberProfile}
+          />
+        )}
+        {activeTab === 'profile' && (
+          <ProfilePageView
+            profileUid={viewingProfileUid}
+            onSelectProfile={openMemberProfile}
+            onOpenEditModal={() => openProfileOrSettings('profile')}
+            onOpenSettings={() => openProfileOrSettings('settings')}
+            onMessageMember={openDmWith}
+          />
+        )}
         {activeTab === 'suggestions' && <SuggestionsView />}
-        {activeTab === 'ai' && <AiTutorView />}
         {activeTab === 'quiz' && <QuizView />}
         {activeTab === 'admin' && <AdminPanelView />}
       </main>
 
-      {activeTab !== 'chat' && (
+      {activeTab !== 'chat' && activeTab !== 'inbox' && (
         <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
           <div className="mx-auto max-w-7xl px-6 lg:px-8 py-6 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
             <p className="font-semibold text-slate-700 dark:text-slate-300">
@@ -202,6 +245,13 @@ function AppShell() {
               </button>
               <button
                 type="button"
+                onClick={() => navigateTo('exam')}
+                className="hover:text-teal-700 dark:hover:text-teal-400 cursor-pointer"
+              >
+                এক্সাম হল
+              </button>
+              <button
+                type="button"
                 onClick={() => navigateTo('suggestions')}
                 className="hover:text-teal-700 dark:hover:text-teal-400 cursor-pointer"
               >
@@ -209,10 +259,17 @@ function AppShell() {
               </button>
               <button
                 type="button"
-                onClick={() => navigateTo('ai')}
+                onClick={() => navigateTo('chat')}
                 className="hover:text-teal-700 dark:hover:text-teal-400 cursor-pointer"
               >
-                AI টিউটর
+                গ্রুপ চ্যাট
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateTo('inbox')}
+                className="hover:text-teal-700 dark:hover:text-teal-400 cursor-pointer"
+              >
+                ইনবক্স
               </button>
               <button
                 type="button"
@@ -256,7 +313,9 @@ export default function App() {
   return (
     <ErrorBoundary>
       <AuthProvider>
-        <AppShell />
+        <MemberDirectoryProvider>
+          <AppShell />
+        </MemberDirectoryProvider>
       </AuthProvider>
     </ErrorBoundary>
   );

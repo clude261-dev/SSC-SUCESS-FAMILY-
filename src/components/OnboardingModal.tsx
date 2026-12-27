@@ -13,10 +13,12 @@ export function OnboardingModal() {
   const { user, profile, welcomeMode, dismissWelcome, updateProfileData } = useAuth();
   const [step, setStep] = useState<'welcome' | 'setup' | 'done'>('welcome');
   const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
   const [studentClass, setStudentClass] = useState<StudentClass>('Class 10');
   const [targetGroup, setTargetGroup] = useState<TargetGroup>('Science');
   const [bio, setBio] = useState('');
   const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const initializedModeRef = React.useRef<string | null>(null);
 
@@ -31,9 +33,11 @@ export function OnboardingModal() {
 
     setStep('welcome');
     setDisplayName(profile?.displayName || user.displayName || '');
+    setUsername(profile?.username || '');
     setStudentClass(profile?.studentClass || 'Class 10');
     setTargetGroup(profile?.targetGroup || 'Science');
     setBio(profile?.bio || '');
+    setFormError('');
   }, [welcomeMode, user, profile]);
 
   useEffect(() => {
@@ -59,9 +63,11 @@ export function OnboardingModal() {
     const clean = displayName.trim();
     if (!clean || saving) return;
     setSaving(true);
+    setFormError('');
     try {
       await updateProfileData({
         displayName: clean,
+        username: username.trim() || undefined,
         studentClass,
         targetGroup,
         bio,
@@ -70,6 +76,8 @@ export function OnboardingModal() {
       window.setTimeout(() => {
         dismissWelcome();
       }, 1150);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'অ্যাকাউন্ট সেভ করা যায়নি।');
     } finally {
       setSaving(false);
     }
@@ -77,7 +85,7 @@ export function OnboardingModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 backdrop-blur-md p-3.5 sm:p-4 pb-safe"
       role="dialog"
       aria-modal="true"
       aria-label="স্বাগতম ও অ্যাকাউন্ট সেটআপ"
@@ -136,7 +144,7 @@ export function OnboardingModal() {
 
       {step === 'setup' && (
         <div className="animate-pop-in w-full max-w-md max-h-[90dvh] overflow-y-auto scroll-touch rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
-          <div className="bg-gradient-to-r from-teal-700 to-teal-800 px-6 py-5 text-white">
+          <div className="bg-gradient-to-r from-teal-700 to-teal-800 px-4 sm:px-6 py-4 sm:py-5 text-white">
             <div className="flex items-center gap-3">
               {profile?.photoURL || user.photoURL ? (
                 <img
@@ -176,6 +184,26 @@ export function OnboardingModal() {
                 placeholder="যেমন: তানভীর আহমেদ"
                 className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-4 py-3 text-base sm:text-sm font-medium text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                ইউজারনেম / হ্যান্ডেল (ঐচ্ছিক, যেমন: @tanvir_ssc)
+              </label>
+              <div className="relative">
+                <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-slate-400">@</span>
+                <input
+                  type="text"
+                  maxLength={FIELD_LIMITS.USERNAME_MAX}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''))}
+                  placeholder="tanvir_ssc"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-8 pr-3.5 py-2.5 text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
+                />
+              </div>
+              {formError && (
+                <p className="text-xs font-medium text-rose-600 dark:text-rose-400">{formError}</p>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

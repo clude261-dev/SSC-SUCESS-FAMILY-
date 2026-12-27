@@ -29,6 +29,7 @@ import {
   formatTimestampBn,
 } from '../lib/constants';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import { getOfflineQuizQuestions } from '../lib/quizBank';
 import {
   FIELD_LIMITS,
   QuizQuestion,
@@ -79,7 +80,7 @@ export function QuizView() {
       setLoadingBoard(true);
       try {
         const [boardSnap, histSnap] = await Promise.all([
-          getDocs(query(collection(db, 'users'), where('visibility', '==', 'group'), limit(30))),
+          getDocs(query(collection(db, 'users'), where('visibility', '==', 'group'), limit(500))),
           getDocs(
             query(
               collection(db, 'quizResults'),
@@ -90,9 +91,11 @@ export function QuizView() {
           ),
         ]);
         if (cancelled) return;
-        const list = boardSnap.docs.map((d) => d.data() as UserProfile);
+        const list = boardSnap.docs
+          .map((d) => d.data() as UserProfile)
+          .filter((m) => m.status !== 'removed');
         list.sort((a, b) => (b.points || 0) - (a.points || 0));
-        setLeaderboard(list.slice(0, 12));
+        setLeaderboard(list.slice(0, 20));
 
         const hist = histSnap.docs.map((d) => d.data() as QuizResult);
         hist.sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
@@ -136,31 +139,25 @@ export function QuizView() {
     setSavedPointsNote('');
 
     try {
-      const response = await fetch('/api/ai/quiz', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          studentClass: CLASS_LABELS_BN[studentClass] || studentClass,
-          subject,
-          topic: topic.trim() || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
-          language,
-          count: questionCount,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok || !Array.isArray(data?.questions) || data.questions.length === 0) {
-        setErrorMsg(data?.error || 'কুইজ তৈরি করা যায়নি। আবার চেষ্টা করো।');
+      const bankQuestions = getOfflineQuizQuestions(
+        subject,
+        topic.trim() || 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
+        language,
+        questionCount
+      );
+      if (bankQuestions.length === 0) {
+        setErrorMsg('কুইজ প্রশ্ন লোড করা যায়নি। আবার চেষ্টা করো।');
         return;
       }
-      setQuestions(data.questions);
+      setQuestions(bankQuestions);
       setCurrentIdx(0);
       setSelectedOption(null);
-      setAnswers(new Array(data.questions.length).fill(null));
+      setAnswers(new Array(bankQuestions.length).fill(null));
       setTimeLeft(timerSeconds);
       setScore(0);
       setPhase('playing');
     } catch {
-      setErrorMsg('সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
+      setErrorMsg('কুইজ শুরু করতে সমস্যা হয়েছে। আবার চেষ্টা করো।');
     } finally {
       setGenerating(false);
     }
@@ -223,8 +220,8 @@ export function QuizView() {
   const currentQuestion = questions[currentIdx];
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 pb-24 md:pb-12">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-4 sm:py-8 pb-16 md:pb-12">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start">
         {/* Main Quiz Arena */}
         <section className="lg:col-span-8 space-y-6">
           {phase === 'setup' && (
@@ -247,8 +244,8 @@ export function QuizView() {
                 </div>
               </div>
 
-              <form onSubmit={startQuiz} className="p-6 space-y-5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <form onSubmit={startQuiz} className="p-4 sm:p-6 space-y-4 sm:space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-4">
                   <div className="space-y-1.5">
                     <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
                       শ্রেণি
@@ -256,7 +253,7 @@ export function QuizView() {
                     <select
                       value={studentClass}
                       onChange={(e) => setStudentClass(e.target.value as StudentClass)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm"
                     >
                       {STUDENT_CLASSES.map((c) => (
                         <option key={c} value={c}>
@@ -273,7 +270,7 @@ export function QuizView() {
                     <select
                       value={subject}
                       onChange={(e) => setSubject(e.target.value)}
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm"
                     >
                       {SUBJECTS.map((s) => (
                         <option key={s} value={s}>
@@ -293,8 +290,11 @@ export function QuizView() {
                     value={topic}
                     onChange={(e) => setTopic(e.target.value)}
                     placeholder="যেমন: অধ্যায় ৯ ত্রিকোণমিতি অথবা গতির সমীকরণ"
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
                   />
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    সম্পূর্ণ ফ্রি ও ইনস্ট্যান্ট SSC MCQ প্রশ্নব্যাংক থেকে প্রশ্ন আসবে—কোনো চার্জ নেই!
+                  </p>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -366,7 +366,7 @@ export function QuizView() {
                         key={opt.val}
                         type="button"
                         onClick={() => setTimerSeconds(opt.val)}
-                        className={`flex-1 rounded-md py-2 text-xs font-semibold cursor-pointer ${
+                        className={`flex-1 rounded-md px-1.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer ${
                           timerSeconds === opt.val
                             ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                             : 'text-slate-600 dark:text-slate-400'
@@ -395,8 +395,8 @@ export function QuizView() {
           )}
 
           {phase === 'playing' && currentQuestion && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-6">
-              <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400 gap-2">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-8 space-y-5 sm:space-y-6">
+              <div className="flex flex-wrap items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400 gap-2">
                 <span>
                   প্রশ্ন <span className="font-mono-num">{currentIdx + 1}</span> /{' '}
                   <span className="font-mono-num">{questions.length}</span>
@@ -499,7 +499,7 @@ export function QuizView() {
           )}
 
           {phase === 'summary' && (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center space-y-5">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-8 text-center space-y-4 sm:space-y-5">
               <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-400">
                 <Trophy className="h-8 w-8" />
               </div>
@@ -576,7 +576,7 @@ export function QuizView() {
         </section>
 
         {/* Live Leaderboard Sidebar */}
-        <aside className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <aside className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Trophy className="h-5 w-5 text-amber-700 dark:text-amber-400" />

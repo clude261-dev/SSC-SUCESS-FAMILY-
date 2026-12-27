@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Bot,
   Check,
   Copy,
   Edit3,
@@ -54,6 +53,7 @@ import {
   isSafeHttpUrl,
   uploadStudyAsset,
 } from '../lib/storage';
+import { isSafePhotoUrl } from '../lib/imageCompress';
 import { STARTER_PACK_NOTES, SUBJECT_NOTE_TEMPLATES, SubjectNoteTemplate } from '../lib/templates';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
 import {
@@ -109,7 +109,6 @@ export function AdminPanelView() {
   const videoInputRef = useRef<HTMLInputElement | null>(null);
 
   const [savingNote, setSavingNote] = useState(false);
-  const [aiDrafting, setAiDrafting] = useState(false);
   const [seedingPack, setSeedingPack] = useState(false);
 
   // Notice composer
@@ -132,9 +131,9 @@ export function AdminPanelView() {
     setLoading(true);
     try {
       const [sugSnap, memSnap, notSnap] = await Promise.all([
-        getDocs(query(collection(db, 'suggestions'), where('visibility', '==', 'group'), limit(60))),
-        getDocs(query(collection(db, 'users'), where('visibility', '==', 'group'), limit(60))),
-        getDocs(query(collection(db, 'notices'), where('visibility', '==', 'group'), limit(20))),
+        getDocs(query(collection(db, 'suggestions'), where('visibility', '==', 'group'), limit(100))),
+        getDocs(query(collection(db, 'users'), where('visibility', '==', 'group'), limit(500))),
+        getDocs(query(collection(db, 'notices'), where('visibility', '==', 'group'), limit(50))),
       ]);
 
       const loadedNotes = sugSnap.docs.map((d) => d.data() as Suggestion);
@@ -327,43 +326,6 @@ export function AdminPanelView() {
       setUploadingVideo(false);
       setUploadPct(0);
       if (videoInputRef.current) videoInputRef.current.value = '';
-    }
-  }
-
-  async function handleAiFillNote() {
-    if (!noteTitle.trim() && !noteChapter.trim()) {
-      setErrorMsg('AI দিয়ে লিখতে আগে শিরোনাম অথবা অধ্যায়ের নাম লিখো।');
-      return;
-    }
-    setAiDrafting(true);
-    setErrorMsg('');
-    try {
-      const response = await fetch('/api/ai/tutor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: `একটি সম্পূর্ণ, গোছানো ও সহজবোধ্য ${CATEGORY_LABELS_BN[noteCategory]} তৈরি করো।
-বিষয়: ${noteSubject}
-শ্রেণি: ${CLASS_LABELS_BN[noteClass]}
-শিরোনাম: ${noteTitle || noteChapter}
-অধ্যায়: ${noteChapter || 'গুরুত্বপূর্ণ অধ্যায়'}
-
-পরিষ্কার হেডিং, বুলেট পয়েন্ট, সূত্র এবং ছোট টেবিল ব্যবহার করে বাংলায় লিখো।`,
-          studentClass: noteClass,
-          subject: noteSubject,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok || !data?.answer) {
-        setErrorMsg(data?.error || 'AI নোট তৈরি করতে পারেনি।');
-        return;
-      }
-      setNoteContent(String(data.answer).slice(0, FIELD_LIMITS.SUGGESTION_CONTENT_MAX));
-      showToast('AI নোট তৈরি করে দিয়েছে—চাইলে একটু এডিট করে প্রকাশ করো!');
-    } catch {
-      setErrorMsg('AI সার্ভারের সাথে সংযোগ পাওয়া যায়নি।');
-    } finally {
-      setAiDrafting(false);
     }
   }
 
@@ -635,9 +597,9 @@ export function AdminPanelView() {
   const hasNoteAttachment = Boolean(pdfUrl.trim() || imageUrl.trim() || videoUrl.trim() || extraLink.trim());
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-24 md:pb-12">
+    <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-4 sm:space-y-6 pb-16 md:pb-12">
       {/* Header Banner */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6">
         <div className="space-y-1.5">
           <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
             {isSiteOwner ? 'ওনার কন্ট্রোল প্যানেল · পূর্ণ ক্ষমতা' : 'অ্যাডমিন কন্ট্রোল প্যানেল'}
@@ -650,29 +612,29 @@ export function AdminPanelView() {
           </p>
         </div>
 
-        <div className="grid grid-cols-3 gap-4 shrink-0">
-          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-4 py-3 text-center">
-            <p className="font-mono-num text-xl font-bold text-slate-900 dark:text-slate-100">{notes.length}</p>
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-4 shrink-0">
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-2.5 sm:px-4 py-2.5 sm:py-3 text-center">
+            <p className="font-mono-num text-lg sm:text-xl font-bold text-slate-900 dark:text-slate-100">{notes.length}</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">মোট নোটস</p>
           </div>
-          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-4 py-3 text-center">
-            <p className="font-mono-num text-xl font-bold text-teal-700 dark:text-teal-400">{activeCount}</p>
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-2.5 sm:px-4 py-2.5 sm:py-3 text-center">
+            <p className="font-mono-num text-lg sm:text-xl font-bold text-teal-700 dark:text-teal-400">{activeCount}</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">সক্রিয় সদস্য</p>
           </div>
-          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-4 py-3 text-center">
-            <p className="font-mono-num text-xl font-bold text-amber-700 dark:text-amber-400">{adminCount}</p>
+          <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 px-2.5 sm:px-4 py-2.5 sm:py-3 text-center">
+            <p className="font-mono-num text-lg sm:text-xl font-bold text-amber-700 dark:text-amber-400">{adminCount}</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">অ্যাডমিন ও ওনার</p>
           </div>
         </div>
       </section>
 
       {/* Section Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1 max-w-full overflow-x-auto no-scrollbar scroll-touch">
           <button
             type="button"
             onClick={() => setSection('notes')}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-md px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               section === 'notes'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
@@ -684,7 +646,7 @@ export function AdminPanelView() {
           <button
             type="button"
             onClick={() => setSection('members')}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-md px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               section === 'members'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
@@ -696,7 +658,7 @@ export function AdminPanelView() {
           <button
             type="button"
             onClick={() => setSection('notices')}
-            className={`inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-md px-3 sm:px-4 py-2 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               section === 'notices'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                 : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
@@ -734,7 +696,7 @@ export function AdminPanelView() {
       {section === 'notes' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left: Subject Templates */}
-          <aside className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-4">
+          <aside className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 সব বিষয়ের নোট টেমপ্লেট ({SUBJECT_NOTE_TEMPLATES.length})
@@ -751,7 +713,7 @@ export function AdminPanelView() {
                 value={templateSearch}
                 onChange={(e) => setTemplateSearch(e.target.value)}
                 placeholder="বই খুঁজো (যেমন: পদার্থ, হিসাব, ভূগোল...)"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-8 pr-3 py-1.5 text-xs focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-8 pr-3 py-1.5 text-base sm:text-xs focus:border-teal-600 focus:outline-none"
               />
             </div>
 
@@ -794,7 +756,7 @@ export function AdminPanelView() {
           <div className="lg:col-span-8 space-y-6">
             <form
               onSubmit={handleSaveNote}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5"
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4"
             >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
@@ -824,7 +786,7 @@ export function AdminPanelView() {
                   value={noteTitle}
                   onChange={(e) => setNoteTitle(e.target.value)}
                   placeholder="যেমন: পদার্থবিজ্ঞান অধ্যায় ২ — PDF ও সাজেশন ছবি"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
                 />
               </div>
 
@@ -834,7 +796,7 @@ export function AdminPanelView() {
                   <select
                     value={noteSubject}
                     onChange={(e) => setNoteSubject(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm"
                   >
                     {SUBJECTS.map((s) => (
                       <option key={s} value={s}>{s}</option>
@@ -846,7 +808,7 @@ export function AdminPanelView() {
                   <select
                     value={noteClass}
                     onChange={(e) => setNoteClass(e.target.value as SuggestionClassFilter)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm"
                   >
                     {SUGGESTION_CLASS_OPTIONS.map((c) => (
                       <option key={c} value={c}>{CLASS_LABELS_BN[c]}</option>
@@ -858,7 +820,7 @@ export function AdminPanelView() {
                   <select
                     value={noteCategory}
                     onChange={(e) => setNoteCategory(e.target.value as SuggestionCategory)}
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm"
                   >
                     {SUGGESTION_CATEGORIES.map((c) => (
                       <option key={c} value={c}>{CATEGORY_LABELS_BN[c]}</option>
@@ -878,7 +840,7 @@ export function AdminPanelView() {
                     value={noteChapter}
                     onChange={(e) => setNoteChapter(e.target.value)}
                     placeholder="যেমন: অধ্যায় ৩ ও ৯"
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
                   />
                 </div>
                 <label className="flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 cursor-pointer">
@@ -893,14 +855,14 @@ export function AdminPanelView() {
               </div>
 
               {/* Rich Attachments Zone (Phone Upload: ANY safe study file, Photo, Video, Audio, Extra Link) */}
-              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-4 space-y-4">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/60 dark:bg-slate-800/40 p-3 sm:p-4 space-y-4">
                 <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
                   ফোন থেকে যেকোনো নিরাপদ ফাইল আপলোড করো অথবা লিংক দাও (ছবি, ভিডিও, অডিও/ভয়েস, PDF, DOC, PPT, XLS, TXT, MD, CSV, EPUB, ZIP)
                 </p>
 
                 {/* Any Note File / PDF / Audio */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
                       <FileText className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
                       যেকোনো ফাইল (PDF / অডিও / DOC / PPT / ZIP) বা Drive লিংক
@@ -970,7 +932,7 @@ export function AdminPanelView() {
 
                 {/* Suggestion Photo */}
                 <div className="space-y-2">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
                       <ImageIcon className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
                       সাজেশনের ছবি / নোট ফটো
@@ -1024,7 +986,7 @@ export function AdminPanelView() {
                 {/* Video & Extra Link */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
                         <Video className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
                         ভিডিও / YouTube ক্লাস লিংক
@@ -1080,7 +1042,7 @@ export function AdminPanelView() {
                       <Link2 className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
                       অন্য রিসোর্স লিংক (ড্রাইভ ফোল্ডার/শিট)
                     </label>
-                    <div className="flex gap-2">
+                    <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="url"
                         value={extraLink}
@@ -1094,7 +1056,7 @@ export function AdminPanelView() {
                         onChange={(e) => setExtraLinkLabel(e.target.value)}
                         placeholder="নাম"
                         maxLength={80}
-                        className="w-24 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-base sm:text-xs focus:border-teal-600 focus:outline-none"
+                        className="w-full sm:w-24 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-2 text-base sm:text-xs focus:border-teal-600 focus:outline-none"
                       />
                     </div>
                   </div>
@@ -1121,15 +1083,6 @@ export function AdminPanelView() {
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                     নোটের বিস্তারিত লেখা {hasNoteAttachment ? '(ফাইল থাকলে ঐচ্ছিক)' : ''}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => void handleAiFillNote()}
-                    disabled={aiDrafting}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-teal-50 dark:bg-teal-950 px-2.5 py-1 text-xs font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-100 disabled:opacity-50 cursor-pointer"
-                  >
-                    <Bot className="h-3.5 w-3.5" />
-                    {aiDrafting ? 'তৈরি হচ্ছে...' : 'AI দিয়ে পুরো নোট লিখো'}
-                  </button>
                 </div>
                 <textarea
                   rows={7}
@@ -1138,7 +1091,7 @@ export function AdminPanelView() {
                   value={noteContent}
                   onChange={(e) => setNoteContent(e.target.value)}
                   placeholder={hasNoteAttachment ? 'চাইলে ফাইলের সাথে নোট লিখো, অথবা শুধু ফাইল হিসেবে প্রকাশ করো...' : 'বাম পাশ থেকে যেকোনো বিষয়ের টেমপ্লেট বাছাই করো অথবা সরাসরি এখানে লিখো...'}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm leading-relaxed focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm leading-relaxed focus:border-teal-600 focus:outline-none"
                 />
               </div>
 
@@ -1158,7 +1111,7 @@ export function AdminPanelView() {
             </form>
 
             {/* Existing Published Notes List */}
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
               <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 সবার জন্য প্রকাশিত সাজেশন ও নোটস ({notes.length})
               </h3>
@@ -1252,24 +1205,24 @@ export function AdminPanelView() {
           )}
 
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
+            <div className="px-4 sm:px-6 py-4 border-b border-slate-200 dark:border-slate-800">
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 সকল নিবন্ধিত সদস্য ({members.length})
               </h2>
             </div>
 
             {loading ? (
-              <p className="p-6 text-sm text-slate-500">সদস্য তালিকা লোড হচ্ছে...</p>
+              <p className="p-4 sm:p-6 text-sm text-slate-500">সদস্য তালিকা লোড হচ্ছে...</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto scroll-touch">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-slate-50 dark:bg-slate-800/60 text-xs font-semibold text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
                     <tr>
-                      <th className="px-6 py-3">সদস্য</th>
-                      <th className="px-4 py-3">শ্রেণি ও পয়েন্ট</th>
-                      <th className="px-4 py-3">ভূমিকা</th>
-                      <th className="px-4 py-3">অবস্থা</th>
-                      <th className="px-6 py-3 text-right">অ্যাকশন</th>
+                      <th className="px-3 sm:px-6 py-3">সদস্য</th>
+                      <th className="px-3 sm:px-4 py-3">শ্রেণি ও পয়েন্ট</th>
+                      <th className="px-3 sm:px-4 py-3">ভূমিকা</th>
+                      <th className="px-3 sm:px-4 py-3">অবস্থা</th>
+                      <th className="px-3 sm:px-6 py-3 text-right">অ্যাকশন</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -1282,9 +1235,9 @@ export function AdminPanelView() {
 
                       return (
                         <tr key={m.uid} className={isMemberRemoved ? 'opacity-65 bg-slate-50/50 dark:bg-slate-900/50' : ''}>
-                          <td className="px-6 py-3.5">
+                          <td className="px-3 sm:px-6 py-3">
                             <div className="flex items-center gap-3">
-                              {m.photoURL ? (
+                              {m.photoURL && isSafePhotoUrl(m.photoURL) ? (
                                 <img
                                   src={m.photoURL}
                                   alt={m.displayName}
@@ -1300,28 +1253,33 @@ export function AdminPanelView() {
                                 <p className="font-semibold text-slate-900 dark:text-slate-100 truncate">
                                   {m.displayName} {isSelf ? '(তুমি)' : ''}
                                 </p>
+                                {m.username ? (
+                                  <p className="text-[11px] font-medium text-teal-700 dark:text-teal-400 truncate">
+                                    @{m.username}
+                                  </p>
+                                ) : null}
                               </div>
                             </div>
                           </td>
-                          <td className="px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          <td className="px-3 sm:px-4 py-3 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                             {CLASS_LABELS_BN[m.studentClass] || m.studentClass} ·{' '}
                             <span className="font-mono-num">{m.points}</span> পয়েন্ট
                           </td>
-                          <td className="px-4 py-3.5 text-xs font-semibold whitespace-nowrap">
+                          <td className="px-3 sm:px-4 py-3 text-xs font-semibold whitespace-nowrap">
                             {isRowOwner
                               ? 'ওনার (Owner)'
                               : isRowAdmin
                               ? 'অ্যাডমিন'
                               : 'সদস্য'}
                           </td>
-                          <td className="px-4 py-3.5 text-xs font-semibold whitespace-nowrap">
+                          <td className="px-3 sm:px-4 py-3 text-xs font-semibold whitespace-nowrap">
                             {isMemberRemoved ? (
                               <span className="text-rose-700 dark:text-rose-400">রিমুভ করা</span>
                             ) : (
                               <span className="text-teal-700 dark:text-teal-400">সক্রিয়</span>
                             )}
                           </td>
-                          <td className="px-6 py-3.5 text-right whitespace-nowrap">
+                          <td className="px-3 sm:px-6 py-3 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-2">
                               {isSiteOwner && !isSelf && !isRowOwner && (
                                 <button
@@ -1375,7 +1333,7 @@ export function AdminPanelView() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <form
             onSubmit={handleCreateNotice}
-            className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4"
+            className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4"
           >
             <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
               নতুন নোটিশ প্রকাশ করো
@@ -1389,7 +1347,7 @@ export function AdminPanelView() {
                 maxLength={FIELD_LIMITS.NOTICE_TITLE_MAX}
                 value={noticeTitle}
                 onChange={(e) => setNoticeTitle(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
               />
             </div>
             <div className="space-y-1">
@@ -1397,7 +1355,7 @@ export function AdminPanelView() {
               <select
                 value={noticePriority}
                 onChange={(e) => setNoticePriority(e.target.value as NoticePriority)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm"
               >
                 <option value="Important">জরুরি ঘোষণা</option>
                 <option value="Exam">পরীক্ষা আপডেট</option>
@@ -1413,7 +1371,7 @@ export function AdminPanelView() {
                 maxLength={FIELD_LIMITS.NOTICE_BODY_MAX}
                 value={noticeBody}
                 onChange={(e) => setNoticeBody(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
               />
             </div>
             <button
@@ -1425,7 +1383,7 @@ export function AdminPanelView() {
             </button>
           </form>
 
-          <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+          <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
             <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
               প্রকাশিত নোটিশসমূহ ({notices.length})
             </h2>
@@ -1435,7 +1393,7 @@ export function AdminPanelView() {
               <div className="divide-y divide-slate-200 dark:divide-slate-800">
                 {notices.map((n) => (
                   <div key={n.id} className="py-4 flex items-start justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="space-y-1 min-w-0">
                       <p className="text-xs text-slate-500 dark:text-slate-400">
                         {n.priority === 'Exam' ? 'পরীক্ষা আপডেট' : n.priority === 'Important' ? 'জরুরি ঘোষণা' : 'সাধারণ'} · {formatTimestampBn(n.createdAt)}
                       </p>

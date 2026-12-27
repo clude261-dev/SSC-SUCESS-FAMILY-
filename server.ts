@@ -4,7 +4,6 @@ import fs from 'fs';
 import express, { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -144,8 +143,6 @@ const INLINE_SAFE_EXTENSIONS = new Set([
 
 const ALLOWED_UPLOAD_EXTENSIONS = new Set(Object.keys(MIME_BY_EXT));
 const MAX_UPLOAD_BYTES = 35 * 1024 * 1024; // 35 MB max (supports short phone videos & full note packs)
-const ALLOWED_AI_IMAGE_MIMES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/gif']);
-const MAX_AI_IMAGE_BASE64_CHARS = 5_600_000; // ~4 MB decoded
 
 function resolveConfinedUploadPath(filename: string): string | null {
   const safeBase = path.basename(filename);
@@ -153,25 +150,6 @@ function resolveConfinedUploadPath(filename: string): string | null {
   const resolved = path.resolve(UPLOADS_DIR, safeBase);
   if (!resolved.startsWith(UPLOADS_DIR + path.sep)) return null;
   return resolved;
-}
-
-// Lightweight per-IP sliding-window rate limiter for AI endpoints
-const aiRateBuckets = new Map<string, number[]>();
-function isRateLimited(key: string, maxRequests = 30, windowMs = 60_000): boolean {
-  const now = Date.now();
-  const recent = (aiRateBuckets.get(key) || []).filter((t) => now - t < windowMs);
-  if (recent.length >= maxRequests) {
-    aiRateBuckets.set(key, recent);
-    return true;
-  }
-  recent.push(now);
-  aiRateBuckets.set(key, recent);
-  if (aiRateBuckets.size > 500) {
-    for (const [k, arr] of aiRateBuckets) {
-      if (arr.every((t) => now - t >= windowMs)) aiRateBuckets.delete(k);
-    }
-  }
-  return false;
 }
 
 // Verify Firebase Auth ID token for protected upload route
@@ -332,259 +310,25 @@ app.get('/api/uploads/:filename', (req: Request, res: Response) => {
     return res.status(404).send('File not found');
   }
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; media-src 'self'; img-src 'self'");
   res.setHeader('Content-Type', MIME_BY_EXT[ext] || 'application/octet-stream');
   res.setHeader('Cache-Control', 'public, max-age=604800');
-  if (!INLINE_SAFE_EXTENSIONS.has(ext)) {
-    res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
+  if (ext === '.pdf') {
+    // Avoid sandbox CSP on PDFs so Brave/Chrome/Edge native PDF viewers work when opened full-screen
+    res.setHeader('Content-Disposition', `inline; filename="${path.basename(filePath)}"`);
+  } else {
+    res.setHeader('Content-Security-Policy', "sandbox; default-src 'none'; media-src 'self'; img-src 'self'");
+    if (!INLINE_SAFE_EXTENSIONS.has(ext)) {
+      res.setHeader('Content-Disposition', `attachment; filename="${path.basename(filePath)}"`);
+    }
   }
   return res.sendFile(filePath);
 });
 
 app.use(express.json({ limit: '10mb' }));
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-});
-
-const MODEL_ID = 'gemini-helium';
-
-function handleGeminiError(res: Response, error: unknown, context: string) {
-  console.error(`[Gemini Error - ${context}]`, error);
-  const message = error instanceof Error ? error.message : String(error);
-  if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED') || message.includes('403')) {
-    return res.status(403).json({
-      error: 'Gemini API কী যাচাই করা যায়নি। অনুগ্রহ করে Settings > Secrets প্যানেলে আপনার API কী চেক করুন।',
-    });
-  }
-  if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
-    return res.status(429).json({
-      error: 'এই মুহূর্তে AI কোটা পূর্ণ হয়ে গেছে। কিছুক্ষণ পর আবার চেষ্টা করুন।',
-    });
-  }
-  return res.status(500).json({
-    error: 'AI উত্তর তৈরি করতে সাময়িক সমস্যা হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
-  });
-}
-
 // Health endpoint
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true });
-});
-
-// 1. Bilingual AI Study Tutor (supports text + optional image attachment + conversation history)
-app.post('/api/ai/tutor', async (req: Request, res: Response) => {
-  const ipKey = `tutor:${req.ip || 'unknown'}`;
-  if (isRateLimited(ipKey, 30, 60_000)) {
-    return res.status(429).json({ error: 'একটু ধীরে প্রশ্ন করো—এক মিনিট পর আবার চেষ্টা করো।' });
-  }
-  try {
-    const {
-      prompt,
-      studentClass = 'Class 10 / SSC',
-      subject = 'General',
-      history = [],
-      imageData,
-      imageMimeType,
-    } = req.body ?? {};
-
-    if (!prompt || typeof prompt !== 'string' || prompt.trim().length === 0) {
-      return res.status(400).json({ error: 'অনুগ্রহ করে একটি প্রশ্ন লিখুন।' });
-    }
-
-    const trimmedPrompt = prompt.trim().slice(0, 3000);
-    const systemInstruction = `You are the friendly, expert AI Study Tutor for "SSC Success Point Family", a supportive Bangladesh/Bangla-speaking study group for Class 6 to Class 10 & SSC candidates.
-Student Class: ${String(studentClass).slice(0, 40)}
-Subject Focus: ${String(subject).slice(0, 60)}
-
-Rules:
-- Reply naturally in the same language the user writes (if Bangla or Banglish, reply in clear, warm, easy-to-read Bangla script while keeping necessary English terms/formulas/equations clear).
-- Explain math and science step by step with clean Markdown formatting (headings, bold key formulas, numbered steps, neat tables when comparing).
-- When asked for SSC suggestions, list high-priority chapters, CQ/MCQ patterns, and practical exam tips tailored for Class 6–10 NCTB syllabus.
-- Keep answers accurate, encouraging, well-structured, and never dismissive.`;
-
-    // Build stateless turn history or single-turn multimodal input
-    let inputPayload: unknown;
-    const validHistory = Array.isArray(history)
-      ? history
-          .filter(
-            (m: { role?: string; text?: string }) =>
-              m && (m.role === 'user' || m.role === 'model') && typeof m.text === 'string' && m.text.trim().length > 0
-          )
-          .slice(-8)
-      : [];
-
-    const userContentBlocks: Array<Record<string, string>> = [];
-    if (imageData && typeof imageData === 'string' && imageMimeType && typeof imageMimeType === 'string') {
-      const normalizedMime = imageMimeType.trim().toLowerCase();
-      if (!ALLOWED_AI_IMAGE_MIMES.has(normalizedMime)) {
-        return res.status(400).json({ error: 'শুধু JPG, PNG, WebP বা GIF ছবি যুক্ত করা যাবে।' });
-      }
-      if (imageData.length > MAX_AI_IMAGE_BASE64_CHARS) {
-        return res.status(413).json({ error: 'ছবির সাইজ ৪ MB এর কম হতে হবে।' });
-      }
-      userContentBlocks.push({
-        type: 'image',
-        mime_type: normalizedMime,
-        data: imageData,
-      });
-    }
-    userContentBlocks.push({
-      type: 'text',
-      text: trimmedPrompt,
-    });
-
-    if (validHistory.length > 0) {
-      inputPayload = [
-        ...validHistory.map((turn: { role: string; text: string }) =>
-          turn.role === 'user'
-            ? { type: 'user_input', content: [{ type: 'text', text: turn.text.slice(0, 2000) }] }
-            : { type: 'model_output', content: [{ type: 'text', text: turn.text.slice(0, 2500) }] }
-        ),
-        { type: 'user_input', content: userContentBlocks },
-      ];
-    } else if (userContentBlocks.length > 1) {
-      inputPayload = userContentBlocks;
-    } else {
-      inputPayload = trimmedPrompt;
-    }
-
-    const interaction = await ai.interactions.create({
-      model: MODEL_ID,
-      input: inputPayload as Parameters<typeof ai.interactions.create>[0]['input'],
-      system_instruction: systemInstruction,
-      store: false,
-    });
-
-    const answer = interaction.output_text?.trim();
-    if (!answer) {
-      return res.status(502).json({ error: 'AI থেকে কোনো উত্তর পাওয়া যায়নি। আবার চেষ্টা করুন।' });
-    }
-
-    return res.json({ answer });
-  } catch (error) {
-    return handleGeminiError(res, error, 'tutor');
-  }
-});
-
-// 2. Quick Group Chat AI Assistant (for @AI mentions in WhatsApp-style chat)
-app.post('/api/ai/chat-assist', async (req: Request, res: Response) => {
-  const ipKey = `chat:${req.ip || 'unknown'}`;
-  if (isRateLimited(ipKey, 30, 60_000)) {
-    return res.status(429).json({ error: 'একটু ধীরে প্রশ্ন করো—এক মিনিট পর আবার চেষ্টা করো।' });
-  }
-  try {
-    const { question, channelName = 'সাধারণ আড্ডা', replyContext = '' } = req.body ?? {};
-    if (!question || typeof question !== 'string' || question.trim().length === 0) {
-      return res.status(400).json({ error: 'প্রশ্ন ফাঁকা রাখা যাবে না।' });
-    }
-
-    const contextBlock = replyContext
-      ? `\nReferenced message context: "${String(replyContext).slice(0, 400)}"`
-      : '';
-
-    const interaction = await ai.interactions.create({
-      model: MODEL_ID,
-      input: `Channel: ${String(channelName).slice(0, 60)}${contextBlock}\nStudent question: ${question.trim().slice(0, 1200)}`,
-      system_instruction:
-        'You are the friendly AI study buddy inside the "SSC Success Point Family" group chat (Class 6–10 & SSC students). Give a concise, crystal-clear, helpful answer (under 180 words) in warm Bangla (or matching the student language) with exact formulas or steps if needed.',
-      generation_config: { thinking_level: 'low' },
-      store: false,
-    });
-
-    const answer = interaction.output_text?.trim();
-    if (!answer) {
-      return res.status(502).json({ error: 'AI উত্তর তৈরি হয়নি।' });
-    }
-    return res.json({ answer });
-  } catch (error) {
-    return handleGeminiError(res, error, 'chat-assist');
-  }
-});
-
-// 3. Structured MCQ Quiz Generator
-app.post('/api/ai/quiz', async (req: Request, res: Response) => {
-  const ipKey = `quiz:${req.ip || 'unknown'}`;
-  if (isRateLimited(ipKey, 20, 60_000)) {
-    return res.status(429).json({ error: 'একটু অপেক্ষা করে নতুন কুইজ তৈরি করো।' });
-  }
-  try {
-    const {
-      studentClass = 'SSC / Class 10',
-      subject = 'গণিত (General Math)',
-      topic = 'গুরুত্বপূর্ণ অধ্যায়সমূহ',
-      language = 'Bangla',
-      count = 5,
-    } = req.body ?? {};
-
-    const safeCount = Math.min(Math.max(Number(count) || 5, 3), 10);
-
-    const interaction = await ai.interactions.create({
-      model: MODEL_ID,
-      input: `Generate exactly ${safeCount} high-quality NCTB-style multiple-choice questions (MCQ) for ${String(
-        studentClass
-      ).slice(0, 40)}, Subject: ${String(subject).slice(0, 60)}, Topic: ${String(topic).slice(
-        0,
-        120
-      )}. Output language: ${language === 'English' ? 'English' : 'Bangla (keep math/science symbols standard)'}. Each question must have exactly 4 distinct options and a concise explanation.`,
-      store: false,
-      response_format: {
-        type: 'text',
-        mime_type: 'application/json',
-        schema: {
-          type: 'object',
-          properties: {
-            questions: {
-              type: 'array',
-              items: {
-                type: 'object',
-                properties: {
-                  question: { type: 'string' },
-                  options: {
-                    type: 'array',
-                    items: { type: 'string' },
-                  },
-                  correctIndex: { type: 'integer' },
-                  explanation: { type: 'string' },
-                },
-                required: ['question', 'options', 'correctIndex', 'explanation'],
-              },
-            },
-          },
-          required: ['questions'],
-        },
-      },
-    });
-
-    const raw = interaction.output_text?.trim();
-    if (!raw) {
-      return res.status(502).json({ error: 'কুইজ তৈরি করা যায়নি। আবার চেষ্টা করুন।' });
-    }
-
-    const parsed = JSON.parse(raw);
-    const questions = Array.isArray(parsed?.questions)
-      ? parsed.questions
-          .filter(
-            (q: { question?: string; options?: string[]; correctIndex?: number; explanation?: string }) =>
-              typeof q.question === 'string' &&
-              Array.isArray(q.options) &&
-              q.options.length === 4 &&
-              typeof q.correctIndex === 'number' &&
-              q.correctIndex >= 0 &&
-              q.correctIndex < 4
-          )
-          .slice(0, safeCount)
-      : [];
-
-    if (questions.length === 0) {
-      return res.status(502).json({ error: 'সঠিক কুইজ প্রশ্ন তৈরি হয়নি। আবার চেষ্টা করুন।' });
-    }
-
-    return res.json({ questions });
-  } catch (error) {
-    return handleGeminiError(res, error, 'quiz');
-  }
 });
 
 async function startServer() {

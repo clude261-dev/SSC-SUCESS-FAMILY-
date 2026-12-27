@@ -15,6 +15,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
 } from 'firebase/firestore';
 import {
   OperationType,
@@ -24,7 +25,14 @@ import {
   handleFirestoreError,
 } from '../lib/firebase';
 import { ADMIN_EMAIL } from '../lib/constants';
-import { FIELD_LIMITS, StudentClass, TargetGroup, UserProfile } from '../types';
+import {
+  FIELD_LIMITS,
+  StudentClass,
+  TargetGroup,
+  USERNAME_PATTERN,
+  UserProfile,
+  normalizeUsername,
+} from '../types';
 
 export type WelcomeMode = 'setup' | 'returning' | null;
 
@@ -44,6 +52,9 @@ interface AuthContextValue {
   signOutUser: () => Promise<void>;
   updateProfileData: (updates: {
     displayName: string;
+    username?: string;
+    photoURL?: string;
+    coverURL?: string;
     studentClass: StudentClass;
     targetGroup: TargetGroup;
     bio: string;
@@ -69,7 +80,8 @@ function mapFirebaseAuthError(error: unknown): string | null {
     return null;
   }
   if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
-    return 'এই ওয়েবসাইট ডোমেইনটি এখনো Firebase লগইনের জন্য অনুমোদিত নয়।';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return `এই ওয়েবসাইট ডোমেইনটি (${host || 'বর্তমান ডোমেইন'}) এখনো Firebase লগইনের জন্য অনুমোদিত নয়। Firebase Console → Authentication → Settings → Authorized domains-এ "${host}" যোগ করে আবার চেষ্টা করো।`;
   }
   if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
     return 'ইন্টারনেট সংযোগ দুর্বল। নেটওয়ার্ক চেক করে আবার চেষ্টা করো।';
@@ -316,6 +328,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const updateProfileData = useCallback(
     async (updates: {
       displayName: string;
+      username?: string;
+      photoURL?: string;
+      coverURL?: string;
       studentClass: StudentClass;
       targetGroup: TargetGroup;
       bio: string;
@@ -323,28 +338,85 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!user || isRemoved) return;
       const userRef = doc(db, 'users', user.uid);
       const cleanName = updates.displayName.trim().slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX);
-      if (!cleanName) return;
+      if (!cleanName) {
+        throw new Error('তোমার নাম ফাঁকা রাখা যাবে না।');
+      }
+
+      const prevUsername = normalizeUsername(profile?.username || '');
+      const hasUsernameField = updates.username !== undefined;
+      const rawNextUsername = hasUsernameField ? (updates.username || '').trim() : prevUsername;
+      const cleanUsername = rawNextUsername ? normalizeUsername(rawNextUsername) : '';
+
+      if (cleanUsername && !USERNAME_PATTERN.test(cleanUsername)) {
+        throw new Error('ইউজারনেমে শুধু ইংরেজি ছোট হাতের অক্ষর, সংখ্যা বা _ ব্যবহার করো (৩–২৪ অক্ষর)।');
+      }
+
+      const changingUsername = hasUsernameField && cleanUsername !== prevUsername;
+      if (changingUsername && cleanUsername) {
+        const claimSnap = await getDoc(doc(db, 'usernames', cleanUsername));
+        if (claimSnap.exists() && claimSnap.data()?.uid !== user.uid) {
+          throw new Error(`@${cleanUsername} ইউজারনেমটি আগেই কেউ নিয়েছে। অন্য একটি নাম দাও।`);
+        }
+      }
+
+      const nextPhoto = (
+        updates.photoURL !== undefined
+          ? updates.photoURL
+          : profile?.photoURL || user.photoURL || ''
+      )
+        .trim()
+        .slice(0, FIELD_LIMITS.PHOTO_DATA_URL_MAX);
+
+      const nextCover = (
+        updates.coverURL !== undefined ? updates.coverURL : profile?.coverURL || ''
+      )
+        .trim()
+        .slice(0, FIELD_LIMITS.COVER_DATA_URL_MAX);
+
+      const cleanBio = updates.bio.trim().slice(0, FIELD_LIMITS.BIO_MAX);
 
       const payload: Record<string, unknown> = {
         displayName: cleanName,
-        photoURL: (user.photoURL || profile?.photoURL || '').slice(0, 500),
+        username: cleanUsername,
+        photoURL: nextPhoto,
+        coverURL: nextCover,
         studentClass: updates.studentClass,
         targetGroup: updates.targetGroup,
-        bio: updates.bio.trim().slice(0, FIELD_LIMITS.BIO_MAX),
+        bio: cleanBio,
         status: profile?.status || 'active',
         updatedAt: serverTimestamp(),
       };
 
       try {
-        await updateDoc(userRef, payload);
+        if (changingUsername) {
+          const batch = writeBatch(db);
+          if (prevUsername && USERNAME_PATTERN.test(prevUsername)) {
+            batch.delete(doc(db, 'usernames', prevUsername));
+          }
+          if (cleanUsername) {
+            batch.set(doc(db, 'usernames', cleanUsername), {
+              uid: user.uid,
+              username: cleanUsername,
+              createdAt: serverTimestamp(),
+            });
+          }
+          batch.update(userRef, payload);
+          await batch.commit();
+        } else {
+          await updateDoc(userRef, payload);
+        }
+
         setProfile((prev) =>
           prev
             ? {
                 ...prev,
                 displayName: cleanName,
+                username: cleanUsername,
+                photoURL: nextPhoto,
+                coverURL: nextCover,
                 studentClass: updates.studentClass,
                 targetGroup: updates.targetGroup,
-                bio: updates.bio.trim().slice(0, FIELD_LIMITS.BIO_MAX),
+                bio: cleanBio,
                 status: prev.status || 'active',
               }
             : prev

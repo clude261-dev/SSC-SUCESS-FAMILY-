@@ -150,7 +150,7 @@ export const CHAT_CHANNELS: ChatChannelMeta[] = [
     id: 'exam-help',
     name: 'পরীক্ষার জরুরি হেল্প ডেস্ক',
     shortName: 'হেল্প ডেস্ক',
-    description: 'পরীক্ষার আগে যেকোনো জরুরি প্রশ্ন @AI লিখে অথবা বন্ধুদের কাছে জিজ্ঞেস করো।',
+    description: 'পরীক্ষার আগে যেকোনো জরুরি প্রশ্ন @নাম লিখে বন্ধু বা অ্যাডমিনদের কাছে জিজ্ঞেস করো।',
   },
 ];
 
@@ -193,12 +193,12 @@ export const PREVIEW_SUGGESTIONS = [
 export const PREVIEW_NOTICES = [
   {
     title: 'SSC Success Point Family-তে সবাইকে স্বাগতম',
-    body: 'সব বিষয়ের গোছানো নোটস, অধ্যায়ভিত্তিক টেমপ্লেট, লাইভ আলোচনা, AI টিউটর এবং ডেইলি MCQ কুইজ—পড়ালেখার প্রতিটি ধাপ এখন আরও সহজ। গুগল দিয়ে লগইন করেই শুরু করো!',
+    body: 'সব বিষয়ের গোছানো নোটস, অধ্যায়ভিত্তিক টেমপ্লেট, কমিউনিটি পোস্ট ফিড, লাইভ আলোচনা এবং ডেইলি MCQ কুইজ—পড়ালেখার প্রতিটি ধাপ এখন আরও সহজ। গুগল দিয়ে লগইন করেই শুরু করো!',
     priority: 'Important',
   },
   {
     title: 'সাপ্তাহিক লাইভ MCQ কুইজ চ্যালেঞ্জ',
-    body: 'প্রতিদিন কুইজ ট্যাবে গিয়ে AI দিয়ে নিজের পছন্দের অধ্যায়ের কুইজ দাও এবং লিডারবোর্ডে পয়েন্ট বাড়াও।',
+    body: 'প্রতিদিন কুইজ ট্যাবে গিয়ে নিজের পছন্দের বিষয়ের ফ্রি MCQ কুইজ দাও এবং লিডারবোর্ডে পয়েন্ট বাড়াও।',
     priority: 'Normal',
   },
 ];
@@ -219,6 +219,28 @@ export function formatTimestampBn(ts?: { seconds?: number; toDate?: () => Date }
     day: 'numeric',
     month: 'short',
   });
+}
+
+export function getTsMillis(ts?: { seconds?: number; toDate?: () => Date; toMillis?: () => number } | null): number {
+  if (!ts) return 0;
+  if (typeof ts.toMillis === 'function') return ts.toMillis();
+  if (typeof ts.toDate === 'function') return ts.toDate().getTime();
+  if (typeof ts.seconds === 'number') return ts.seconds * 1000;
+  return 0;
+}
+
+export function formatDayLabelBn(ts?: { seconds?: number; toDate?: () => Date; toMillis?: () => number } | null): string {
+  const ms = getTsMillis(ts);
+  if (!ms) return '';
+  const d = new Date(ms);
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+  const msgKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+  if (msgKey === todayKey) return 'আজ';
+  const yesterday = new Date(now.getTime() - 86400000);
+  const yKey = `${yesterday.getFullYear()}-${yesterday.getMonth()}-${yesterday.getDate()}`;
+  if (msgKey === yKey) return 'গতকাল';
+  return d.toLocaleDateString('bn-BD', { day: 'numeric', month: 'long', year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined });
 }
 
 export function formatMessageTime(ts?: { seconds?: number; toDate?: () => Date } | null): string {

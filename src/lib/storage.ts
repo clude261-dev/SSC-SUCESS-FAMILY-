@@ -41,7 +41,10 @@ async function uploadViaServerApi(
     };
 
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
+      const contentType = (xhr.getResponseHeader('Content-Type') || '').toLowerCase();
+      const isJson = contentType.includes('application/json');
+
+      if (xhr.status >= 200 && xhr.status < 300 && isJson) {
         try {
           const data = JSON.parse(xhr.responseText);
           if (data?.url) {
@@ -59,6 +62,16 @@ async function uploadViaServerApi(
           // fall through
         }
       }
+
+      if (!isJson || xhr.status === 404 || xhr.status === 405) {
+        reject(
+          new Error(
+            'এই হোস্টিংয়ে সরাসরি ফাইল আপলোড সার্ভার চালু নেই—অনুগ্রহ করে PDF-টি Google Drive-এ আপলোড করে লিংক দাও অথবা Firebase Storage চালু করো।'
+          )
+        );
+        return;
+      }
+
       try {
         const errData = JSON.parse(xhr.responseText);
         reject(new Error(errData?.error || 'ফাইল আপলোড করা যায়নি। আবার চেষ্টা করো।'));
@@ -139,7 +152,7 @@ export async function uploadStudyAsset(
           // ignore
         }
         reject(new Error('firebase_storage_timeout'));
-      }, 6000);
+      }, 15000);
 
       task.on(
         'state_changed',
@@ -223,9 +236,20 @@ export function isImageUrl(raw?: string): boolean {
   );
 }
 
-export function isPdfUrl(raw?: string): boolean {
+export function isPdfUrl(raw?: string, fileName?: string): boolean {
   if (!raw || !isSafeHttpUrl(raw)) return false;
-  return /\.pdf(\?.*)?$/i.test(raw.trim());
+  if (/\.pdf(\?.*)?$/i.test(raw.trim())) return true;
+  if (fileName && /\.pdf$/i.test(fileName.trim())) return true;
+  return false;
+}
+
+export function isGoogleDriveUrl(raw?: string): boolean {
+  if (!raw || !isSafeHttpUrl(raw)) return false;
+  const trimmed = raw.trim();
+  return (
+    /drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/.test(trimmed) ||
+    /drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/.test(trimmed)
+  );
 }
 
 export function getFileExtLabel(url?: string, fileName?: string): string {
@@ -248,6 +272,33 @@ export function toDrivePreviewUrl(raw?: string): string | null {
     return `https://drive.google.com/file/d/${openMatch[1]}/preview`;
   }
   if (/\.pdf(\?.*)?$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+export function isRemotePdfUrl(raw?: string): boolean {
+  if (!raw || !isSafeHttpUrl(raw)) return false;
+  const trimmed = raw.trim();
+  return /^https?:\/\//i.test(trimmed) && /\.pdf(\?.*)?$/i.test(trimmed);
+}
+
+export function toPdfViewerUrl(raw?: string): string | null {
+  if (!raw || !isSafeHttpUrl(raw)) return null;
+  const trimmed = raw.trim();
+  const driveMatch = trimmed.match(/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (driveMatch?.[1]) {
+    return `https://drive.google.com/file/d/${driveMatch[1]}/preview`;
+  }
+  const openMatch = trimmed.match(/drive\.google\.com\/open\?id=([a-zA-Z0-9_-]+)/);
+  if (openMatch?.[1]) {
+    return `https://drive.google.com/file/d/${openMatch[1]}/preview`;
+  }
+  // Use Google Docs PDF Viewer for public HTTPS PDFs so Android/iOS mobile browsers render pages inline reliably
+  if (/^https?:\/\//i.test(trimmed) && /\.pdf(\?.*)?$/i.test(trimmed)) {
+    return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(trimmed)}`;
+  }
+  if (/^\/api\/uploads\/[a-zA-Z0-9_\-]+\.pdf$/i.test(trimmed)) {
     return trimmed;
   }
   return null;

@@ -7,7 +7,9 @@
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "photoURL": { "type": "string", "maxLength": 500 },
+        "username": { "type": "string", "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "photoURL": { "type": "string", "maxLength": 45000 },
+        "coverURL": { "type": "string", "maxLength": 65000 },
         "studentClass": {
           "type": "string",
           "enum": ["Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "SSC Batch", "Mentor"]
@@ -19,6 +21,8 @@
         "bio": { "type": "string", "maxLength": 240 },
         "points": { "type": "integer" },
         "quizzesCompleted": { "type": "integer" },
+        "followersCount": { "type": "integer" },
+        "followingCount": { "type": "integer" },
         "role": { "type": "string", "enum": ["owner", "admin", "member"] },
         "status": { "type": "string", "enum": ["active", "removed"] },
         "visibility": { "type": "string", "enum": ["group"] },
@@ -37,6 +41,155 @@
         "visibility",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "UsernameClaim": {
+      "title": "UsernameClaim",
+      "description": "Unique @username handle reservation pointing to a user UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[a-z0-9_]{3,24}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "createdAt"]
+    },
+    "FollowRecord": {
+      "title": "FollowRecord",
+      "description": "Follower or following relationship entry under a user profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 24 },
+        "photoURL": { "type": "string", "maxLength": 45000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Private 1-to-1 direct message thread between two active members.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participants": { "type": "array" },
+        "uidA": { "type": "string", "maxLength": 128 },
+        "uidB": { "type": "string", "maxLength": 128 },
+        "nameA": { "type": "string", "maxLength": 80 },
+        "nameB": { "type": "string", "maxLength": 80 },
+        "photoA": { "type": "string", "maxLength": 45000 },
+        "photoB": { "type": "string", "maxLength": 45000 },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "lastSenderId": { "type": "string", "maxLength": 128 },
+        "lastSeenMsgA": { "type": "string", "maxLength": 128 },
+        "lastSeenMsgB": { "type": "string", "maxLength": 128 },
+        "lastReadAtA": { "type": "integer" },
+        "lastReadAtB": { "type": "integer" },
+        "typingAtA": { "type": "integer" },
+        "typingAtB": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "participants", "uidA", "uidB", "nameA", "nameB", "lastMessage", "createdAt", "updatedAt"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Individual message inside a private 1-to-1 inbox conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "convId": { "type": "string", "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "senderPhoto": { "type": "string", "maxLength": 45000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "replyToId": { "type": "string", "maxLength": 128 },
+        "replyToAuthor": { "type": "string", "maxLength": 80 },
+        "replyToSnippet": { "type": "string", "maxLength": 180 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "convId", "senderId", "senderName", "text", "createdAt"]
+    },
+    "ChannelReadState": {
+      "title": "ChannelReadState",
+      "description": "Tracks the latest group chat message ID seen by each member.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 45000 },
+        "lastReadMsgId": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "lastReadMsgId", "updatedAt"]
+    },
+    "ChannelTypingState": {
+      "title": "ChannelTypingState",
+      "description": "Ephemeral live typing indicator state per user in a group chat channel.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 45000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "updatedAt"]
+    },
+    "ExamItem": {
+      "title": "ExamItem",
+      "description": "Timed MCQ exam published by Owner/Admin in Exam Hall.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 400 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "studentClass": {
+          "type": "string",
+          "enum": ["Class 6", "Class 7", "Class 8", "Class 9", "Class 10", "SSC Batch", "All Classes"]
+        },
+        "durationMinutes": { "type": "integer" },
+        "passPercent": { "type": "integer" },
+        "questionCount": { "type": "integer" },
+        "questionsJson": { "type": "string", "maxLength": 40000 },
+        "status": { "type": "string", "enum": ["live", "closed"] },
+        "submissionsCount": { "type": "integer" },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 80 },
+        "visibility": { "type": "string", "enum": ["group"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "title", "subject", "studentClass", "durationMinutes",
+        "passPercent", "questionCount", "questionsJson", "status",
+        "submissionsCount", "authorId", "authorName", "visibility",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ExamSubmission": {
+      "title": "ExamSubmission",
+      "description": "Single official attempt submitted by a student in Exam Hall.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 80 },
+        "userPhoto": { "type": "string", "maxLength": 45000 },
+        "studentClass": { "type": "string", "maxLength": 40 },
+        "score": { "type": "integer" },
+        "totalQuestions": { "type": "integer" },
+        "percentage": { "type": "integer" },
+        "passed": { "type": "boolean" },
+        "durationSeconds": { "type": "integer" },
+        "answersJson": { "type": "string", "maxLength": 4000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "examId", "userId", "userName", "score", "totalQuestions",
+        "percentage", "passed", "durationSeconds", "createdAt"
       ]
     },
     "UserPrivateInfo": {
@@ -77,7 +230,7 @@
         },
         "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "authorPhoto": { "type": "string", "maxLength": 500 },
+        "authorPhoto": { "type": "string", "maxLength": 45000 },
         "authorClass": { "type": "string", "maxLength": 40 },
         "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
         "isAiMessage": { "type": "boolean" },
@@ -89,15 +242,8 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "channelId",
-        "authorId",
-        "authorName",
-        "text",
-        "isAiMessage",
-        "visibility",
-        "createdAt",
-        "updatedAt"
+        "id", "channelId", "authorId", "authorName", "text",
+        "isAiMessage", "visibility", "createdAt", "updatedAt"
       ]
     },
     "Suggestion": {
@@ -118,16 +264,9 @@
         "category": {
           "type": "string",
           "enum": [
-            "Suggestion",
-            "CQ / Srijonshil",
-            "MCQ",
-            "Knowledge & Comprehension",
-            "Important CQ/MCQ",
-            "Writing & Grammar",
-            "Board Question",
-            "Model Test",
-            "Short Note",
-            "Formula"
+            "Suggestion", "CQ / Srijonshil", "MCQ", "Knowledge & Comprehension",
+            "Important CQ/MCQ", "Writing & Grammar", "Board Question",
+            "Model Test", "Short Note", "Formula"
           ]
         },
         "chapter": { "type": "string", "maxLength": 80 },
@@ -145,19 +284,9 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "authorId",
-        "authorName",
-        "title",
-        "subject",
-        "studentClass",
-        "category",
-        "content",
-        "upvotesCount",
-        "pinned",
-        "visibility",
-        "createdAt",
-        "updatedAt"
+        "id", "authorId", "authorName", "title", "subject", "studentClass",
+        "category", "content", "upvotesCount", "pinned", "visibility",
+        "createdAt", "updatedAt"
       ]
     },
     "Bookmark": {
@@ -214,15 +343,8 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "userId",
-        "userName",
-        "subject",
-        "score",
-        "totalQuestions",
-        "pointsEarned",
-        "visibility",
-        "createdAt"
+        "id", "userId", "userName", "subject", "score",
+        "totalQuestions", "pointsEarned", "visibility", "createdAt"
       ]
     },
     "SocialPost": {
@@ -233,7 +355,7 @@
         "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "authorPhoto": { "type": "string", "maxLength": 500 },
+        "authorPhoto": { "type": "string", "maxLength": 45000 },
         "authorClass": { "type": "string", "maxLength": 40 },
         "subject": { "type": "string", "maxLength": 60 },
         "text": { "type": "string", "maxLength": 3000 },
@@ -247,16 +369,8 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "id",
-        "authorId",
-        "authorName",
-        "text",
-        "mediaType",
-        "likesCount",
-        "commentsCount",
-        "visibility",
-        "createdAt",
-        "updatedAt"
+        "id", "authorId", "authorName", "text", "mediaType",
+        "likesCount", "commentsCount", "visibility", "createdAt", "updatedAt"
       ]
     },
     "PostLike": {
@@ -265,6 +379,9 @@
       "type": "object",
       "properties": {
         "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 80 },
+        "userPhoto": { "type": "string", "maxLength": 45000 },
+        "userClass": { "type": "string", "maxLength": 40 },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "createdAt"]
@@ -278,7 +395,7 @@
         "postId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "authorPhoto": { "type": "string", "maxLength": 500 },
+        "authorPhoto": { "type": "string", "maxLength": 45000 },
         "authorClass": { "type": "string", "maxLength": 40 },
         "text": { "type": "string", "minLength": 1, "maxLength": 800 },
         "createdAt": { "type": "string", "format": "date-time" }
@@ -289,7 +406,19 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Public study group member profiles with owner/admin/member RBAC and active/removed status."
+      "description": "Public study group member profiles with unique username, photo/cover, follow counters, and RBAC."
+    },
+    "/usernames/{username}": {
+      "schema": { "$ref": "#/entities/UsernameClaim" },
+      "description": "Unique lowercase @username reservations mapped to owning UID."
+    },
+    "/users/{userId}/followers/{followerId}": {
+      "schema": { "$ref": "#/entities/FollowRecord" },
+      "description": "Followers of a member profile."
+    },
+    "/users/{userId}/following/{targetId}": {
+      "schema": { "$ref": "#/entities/FollowRecord" },
+      "description": "Members that a user is following."
     },
     "/users/{userId}/private/info": {
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
@@ -303,9 +432,33 @@
       "schema": { "$ref": "#/entities/Bookmark" },
       "description": "Saved/bookmarked notes, PDFs, and suggestions per member."
     },
+    "/conversations/{convId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Private 1-to-1 DM threads visible strictly to the two participants."
+    },
+    "/conversations/{convId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Individual messages inside a private 1-to-1 DM thread."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/ExamItem" },
+      "description": "Timed MCQ exams published in Exam Hall by owner/admin."
+    },
+    "/exams/{examId}/submissions/{userId}": {
+      "schema": { "$ref": "#/entities/ExamSubmission" },
+      "description": "Single official exam attempt per student for merit list ranking."
+    },
     "/channels/{channelId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
       "description": "Real-time messages in study channels."
+    },
+    "/channels/{channelId}/readState/{userId}": {
+      "schema": { "$ref": "#/entities/ChannelReadState" },
+      "description": "Per-member seen receipt cursor in a study channel."
+    },
+    "/channels/{channelId}/typing/{userId}": {
+      "schema": { "$ref": "#/entities/ChannelTypingState" },
+      "description": "Per-member live typing indicator in a study channel."
     },
     "/suggestions/{suggestionId}": {
       "schema": { "$ref": "#/entities/Suggestion" },

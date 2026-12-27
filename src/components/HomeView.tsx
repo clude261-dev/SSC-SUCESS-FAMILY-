@@ -2,10 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
-  Bot,
   CheckCircle2,
   Circle,
+  ClipboardCheck,
   Clock,
+  Mail,
   Megaphone,
   MessageSquare,
   Newspaper,
@@ -51,6 +52,7 @@ import {
   generateSafeId,
 } from '../types';
 import { useAuth } from './AuthContext';
+import { useMemberDirectory } from './MemberDirectoryContext';
 import { SafeImage } from './SafeImage';
 import { StudyToolsSection } from './StudyToolsSection';
 
@@ -62,6 +64,7 @@ interface HomeViewProps {
 
 export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewProps) {
   const { user, profile, authReady, isAdmin, signInWithGoogle } = useAuth();
+  const { members } = useMemberDirectory();
 
   // Stats & Notices from Firestore (when signed in)
   const [membersCount, setMembersCount] = useState<number | null>(null);
@@ -287,9 +290,9 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
   const ss = String(secondsLeft % 60).padStart(2, '0');
 
   return (
-    <div className="mx-auto max-w-7xl px-3.5 sm:px-6 lg:px-8 py-5 sm:py-8 space-y-8 sm:space-y-10 pb-24 md:pb-12">
+    <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-6 sm:space-y-10 pb-16 md:pb-12">
       {/* Hero Split (balanced 2-column grid with items-stretch) */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-8 items-stretch">
         <div className="lg:col-span-6 flex flex-col justify-center space-y-5 sm:space-y-6">
           <h1
             className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-slate-900 dark:text-slate-50 leading-[1.2]"
@@ -298,14 +301,14 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
             প্রস্তুতি হোক গোছানো, ফলাফল হোক অসাধারণ।
           </h1>
           <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-            প্রতিটি বিষয়ের রেডিমেড নোটস ও টেমপ্লেট, তাৎক্ষণিক প্রশ্নোত্তরের জন্য AI টিউটর, বন্ধুদের সাথে লাইভ আলোচনা এবং ডেইলি MCQ কুইজ—সাফল্যের পথে তোমার প্রতিদিনের সঙ্গী।
+            প্রতিটি বিষয়ের রেডিমেড নোটস ও PDF, কমিউনিটি পোস্ট ফিড, বন্ধুদের সাথে @মেনশনসহ লাইভ আলোচনা এবং ডেইলি MCQ কুইজ—সাফল্যের পথে তোমার প্রতিদিনের সঙ্গী।
           </p>
-          <div className="flex flex-wrap items-center gap-4 pt-1">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
             {user ? (
               <button
                 type="button"
                 onClick={() => onSelectTab(isAdmin ? 'admin' : 'suggestions')}
-                className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-6 py-3 text-sm font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="col-span-2 sm:col-auto inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 sm:px-6 py-2.5 sm:py-3 text-sm font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isAdmin ? <BookOpen className="h-4 w-4" /> : <MessageSquare className="h-4 w-4" />}
                 {isAdmin ? 'অ্যাডমিন প্যানেল খোলো' : 'নোটস ও সাজেশন দেখো'}
@@ -314,7 +317,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
               <button
                 type="button"
                 onClick={() => void signInWithGoogle()}
-                className="inline-flex items-center gap-2 rounded-lg bg-teal-700 px-6 py-3 text-sm font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="col-span-2 sm:col-auto inline-flex items-center justify-center gap-2 rounded-lg bg-teal-700 px-5 sm:px-6 py-2.5 sm:py-3 text-sm font-semibold text-white hover:bg-teal-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 গুগল দিয়ে যুক্ত হও
                 <ArrowRight className="h-4 w-4" />
@@ -322,19 +325,35 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
             )}
             <button
               type="button"
-              onClick={() => onSelectTab('feed')}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onSelectTab('exam')}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg bg-amber-600 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-white hover:bg-amber-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Newspaper className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <ClipboardCheck className="h-4 w-4 shrink-0" />
+              এক্সাম হল
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab('feed')}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Newspaper className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
               কমিউনিটি ফিড
             </button>
             <button
               type="button"
-              onClick={() => onSelectTab('ai')}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-5 py-3 text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onSelectTab('inbox')}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Bot className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-              AI টিউটরকে জিজ্ঞেস করো
+              <Mail className="h-4 w-4 text-teal-700 dark:text-teal-400 shrink-0" />
+              ইনবক্স
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectTab('quiz')}
+              className="inline-flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 sm:px-5 py-2.5 sm:py-3 text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 dark:hover:border-teal-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Trophy className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              MCQ কুইজ খেলো
             </button>
           </div>
         </div>
@@ -361,67 +380,67 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
       </section>
 
       {/* Full-width 4-column overview & exam countdown strip */}
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
             পরীক্ষার বাকি সময়
           </p>
-          <p className="font-mono-num text-3xl font-bold text-teal-700 dark:text-teal-400 mt-1">
-            {daysLeft} <span className="text-base font-sans font-semibold text-slate-600 dark:text-slate-300">দিন</span>
+          <p className="font-mono-num text-2xl sm:text-3xl font-bold text-teal-700 dark:text-teal-400 mt-1">
+            {daysLeft} <span className="text-sm sm:text-base font-sans font-semibold text-slate-600 dark:text-slate-300">দিন</span>
           </p>
-          <label className="mt-2 flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+          <label className="mt-2 flex flex-wrap items-center gap-1 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             <span>তারিখ:</span>
             <input
               type="date"
               value={examDate}
               onChange={(e) => onExamDateChange(e.target.value)}
-              className="bg-transparent text-xs font-mono-num text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
+              className="bg-transparent max-w-full min-w-0 text-[11px] sm:text-xs font-mono-num text-slate-700 dark:text-slate-200 focus:outline-none cursor-pointer"
             />
           </label>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
             ফ্যামিলি সদস্য
           </p>
-          <p className="font-mono-num text-3xl font-bold text-slate-900 dark:text-slate-100 mt-1">
-            {membersCount !== null ? membersCount : '—'}
+          <p className="font-mono-num text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+            {members.length > 0 ? members.length : membersCount !== null ? membersCount : '—'}
           </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             {user ? 'নিবন্ধিত শিক্ষার্থী' : 'লগইন করলে দেখা যাবে'}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
             শেয়ার করা সাজেশন
           </p>
-          <p className="font-mono-num text-3xl font-bold text-slate-900 dark:text-slate-100 mt-1">
+          <p className="font-mono-num text-2xl sm:text-3xl font-bold text-slate-900 dark:text-slate-100 mt-1">
             {suggestionsCount !== null ? suggestionsCount : '—'}
           </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             {user ? 'সকল বিষয়ের নোট ও সূত্র' : 'সাজেশন হাবে ব্রাউজ করো'}
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 min-w-0">
+          <p className="text-[11px] sm:text-xs font-medium text-slate-500 dark:text-slate-400">
             আমার কুইজ পয়েন্ট
           </p>
-          <p className="font-mono-num text-3xl font-bold text-amber-700 dark:text-amber-400 mt-1">
+          <p className="font-mono-num text-2xl sm:text-3xl font-bold text-amber-700 dark:text-amber-400 mt-1">
             {profile?.points ?? 0}
           </p>
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-2 text-[11px] sm:text-xs text-slate-500 dark:text-slate-400">
             {profile ? `${profile.quizzesCompleted}টি কুইজ সম্পন্ন` : 'কুইজ খেলে পয়েন্ট জেতো'}
           </p>
         </div>
       </section>
 
       {/* Main Workspace: Notice Board + Study Checklist + Focus Timer */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
         {/* Notice Board */}
-        <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
-          <div className="flex items-center justify-between gap-4">
+        <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4 sm:space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 sm:gap-4">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Megaphone className="h-5 w-5 text-teal-700 dark:text-teal-400" />
@@ -496,7 +515,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
         </div>
 
         {/* Daily Study Checklist */}
-        <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+        <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
               আজকের পড়ার তালিকা
@@ -585,7 +604,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
         </div>
 
         {/* Pomodoro Focus Timer */}
-        <div className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-5">
+        <div className="lg:col-span-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-6 space-y-4 sm:space-y-5">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <Clock className="h-5 w-5 text-amber-700 dark:text-amber-400" />
@@ -711,27 +730,27 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
 
           <button
             type="button"
-            onClick={() => onSelectTab('ai')}
+            onClick={() => onSelectTab('feed')}
             className="group text-left rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden hover:border-teal-600 dark:hover:border-teal-500 transition-colors cursor-pointer"
           >
             <div className="h-44 overflow-hidden bg-slate-100 dark:bg-slate-800">
               <SafeImage
-                src={ASSETS.aiTutor}
-                alt="AI স্টাডি টিউটর"
-                fallbackTitle="AI স্টাডি টিউটর"
+                src={ASSETS.heroStudy}
+                alt="কমিউনিটি পোস্ট ফিড"
+                fallbackTitle="কমিউনিটি ফিড"
                 className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
               />
             </div>
             <div className="p-5 space-y-2">
               <p className="text-xs font-medium text-teal-700 dark:text-teal-400">
-                বাংলা ও ইংরেজি · ছবি আপলোড সাপোর্ট
+                ছবি · ভিডিও · ফাইল · লাইক ও কমেন্ট
               </p>
               <h3 className="text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Bot className="h-4 w-4 shrink-0" />
-                AI স্টাডি টিউটর
+                <Newspaper className="h-4 w-4 shrink-0" />
+                কমিউনিটি পোস্ট ফিড
               </h3>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                অংক বা বিজ্ঞানের ছবি তুলে অথবা লিখে যেকোনো প্রশ্ন করো—ধাপে ধাপে সহজ বাংলায় সমাধান পাও।
+                খাতার ছবি, ভিডিও ও নোট পোস্ট করো, বন্ধুদের সাথে লাইক-কমেন্টে আলোচনা করো এবং কে লাইক দিল সরাসরি দেখো।
               </p>
             </div>
           </button>
@@ -769,7 +788,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
       <StudyToolsSection />
 
       {/* Popular Suggestion Highlights (live public Owner/Admin suggestions when signed in) */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 space-y-5">
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-8 space-y-4 sm:space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <h2 className="font-display text-xl font-bold text-slate-900 dark:text-slate-100">
             {user && recentSuggestions.length > 0
@@ -875,7 +894,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
                   maxLength={FIELD_LIMITS.NOTICE_TITLE_MAX}
                   value={noticeTitle}
                   onChange={(e) => setNoticeTitle(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
                 />
               </div>
               <div className="space-y-1.5">
@@ -885,7 +904,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
                 <select
                   value={noticePriority}
                   onChange={(e) => setNoticePriority(e.target.value as NoticePriority)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
                 >
                   <option value="Important">জরুরি ঘোষণা</option>
                   <option value="Exam">পরীক্ষা আপডেট</option>
@@ -903,7 +922,7 @@ export function HomeView({ onSelectTab, examDate, onExamDateChange }: HomeViewPr
                   maxLength={FIELD_LIMITS.NOTICE_BODY_MAX}
                   value={noticeBody}
                   onChange={(e) => setNoticeBody(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">

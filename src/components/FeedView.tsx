@@ -34,6 +34,7 @@ import {
 } from 'firebase/firestore';
 import { CLASS_LABELS_BN, SUBJECTS, formatTimestampBn } from '../lib/constants';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
+import { isSafePhotoUrl } from '../lib/imageCompress';
 import {
   detectFileKind,
   getFileExtLabel,
@@ -47,16 +48,23 @@ import {
 import {
   FIELD_LIMITS,
   PostComment,
+  PostLike,
   PostMediaType,
   SocialPost,
   generateSafeId,
 } from '../types';
 import { useAuth } from './AuthContext';
+import { useMemberDirectory } from './MemberDirectoryContext';
 
 type FeedFilter = 'all' | 'image' | 'video' | 'file' | 'mine';
 
-export function FeedView() {
+interface FeedViewProps {
+  onSelectProfile?: (uid: string) => void;
+}
+
+export function FeedView({ onSelectProfile }: FeedViewProps) {
   const { user, profile, authReady, isAdmin, signInWithGoogle } = useAuth();
+  const { resolveMember } = useMemberDirectory();
   const [posts, setPosts] = useState<SocialPost[]>([]);
   const [loading, setLoading] = useState(false);
   const [likedIds, setLikedIds] = useState<Set<string>>(new Set());
@@ -84,6 +92,11 @@ export function FeedView() {
   const [loadingComments, setLoadingComments] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [sendingComment, setSendingComment] = useState(false);
+
+  // Likes list modal (see who liked a post)
+  const [likesModalPost, setLikesModalPost] = useState<SocialPost | null>(null);
+  const [likesList, setLikesList] = useState<PostLike[]>([]);
+  const [loadingLikes, setLoadingLikes] = useState(false);
 
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
@@ -244,7 +257,7 @@ export function FeedView() {
         id: postId,
         authorId: user.uid,
         authorName: (profile?.displayName || user.displayName || 'Student').slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
-        authorPhoto: (profile?.photoURL || user.photoURL || '').slice(0, 500),
+        authorPhoto: (profile?.photoURL || user.photoURL || '').slice(0, FIELD_LIMITS.PHOTO_DATA_URL_MAX),
         authorClass: CLASS_LABELS_BN[profile?.studentClass || 'Class 10'] || '১০ম শ্রেণি',
         text: cleanText,
         mediaType: finalMediaType,
@@ -297,6 +310,9 @@ export function FeedView() {
     } else {
       batch.set(likeRef, {
         userId: user.uid,
+        userName: (profile?.displayName || user.displayName || 'ফ্যামিলি মেম্বার').slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
+        userPhoto: (profile?.photoURL || user.photoURL || '').slice(0, FIELD_LIMITS.PHOTO_DATA_URL_MAX),
+        userClass: CLASS_LABELS_BN[profile?.studentClass || 'Class 10'] || '১০ম শ্রেণি',
         createdAt: serverTimestamp(),
       });
       batch.update(postRef, {
@@ -318,6 +334,23 @@ export function FeedView() {
     }
   }
 
+  async function openLikesModal(post: SocialPost) {
+    if (!user) return;
+    setLikesModalPost(post);
+    setLikesList([]);
+    setLoadingLikes(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'posts', post.id, 'likes'), limit(100)));
+      const list = snap.docs.map((d) => d.data() as PostLike);
+      list.sort((a, b) => (b.createdAt?.seconds ?? 0) - (a.createdAt?.seconds ?? 0));
+      setLikesList(list);
+    } catch (error) {
+      console.error('Likes list load error:', error);
+    } finally {
+      setLoadingLikes(false);
+    }
+  }
+
   async function handleAddComment(e: React.FormEvent, post: SocialPost) {
     e.preventDefault();
     if (!user || sendingComment) return;
@@ -334,7 +367,7 @@ export function FeedView() {
         postId: post.id,
         authorId: user.uid,
         authorName: (profile?.displayName || user.displayName || 'Student').slice(0, FIELD_LIMITS.DISPLAY_NAME_MAX),
-        authorPhoto: (profile?.photoURL || user.photoURL || '').slice(0, 500),
+        authorPhoto: (profile?.photoURL || user.photoURL || '').slice(0, FIELD_LIMITS.PHOTO_DATA_URL_MAX),
         authorClass: CLASS_LABELS_BN[profile?.studentClass || 'Class 10'] || '১০ম শ্রেণি',
         text: clean,
         createdAt: serverTimestamp(),
@@ -423,7 +456,7 @@ export function FeedView() {
   });
 
   return (
-    <div className="mx-auto max-w-2xl px-3 sm:px-4 py-4 sm:py-6 pb-24 md:pb-12 space-y-4 sm:space-y-5">
+    <div className="mx-auto max-w-2xl px-3 sm:px-4 py-4 sm:py-6 pb-16 md:pb-12 space-y-4 sm:space-y-5">
       {/* Header */}
       <div className="flex items-end justify-between gap-3">
         <div>
@@ -442,18 +475,21 @@ export function FeedView() {
         className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 space-y-3 shadow-xs"
       >
         <div className="flex items-start gap-3">
-          {profile?.photoURL || user.photoURL ? (
-            <img
-              src={profile?.photoURL || user.photoURL || ''}
-              alt={profile?.displayName || 'প্রোফাইল'}
-              referrerPolicy="no-referrer"
-              className="h-10 w-10 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
-            />
-          ) : (
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-teal-700 text-sm font-bold text-white shrink-0">
-              {(profile?.displayName || user.displayName || 'S').slice(0, 1).toUpperCase()}
-            </span>
-          )}
+          {(() => {
+            const myPhoto = profile?.photoURL || user.photoURL || '';
+            return myPhoto && isSafePhotoUrl(myPhoto) ? (
+              <img
+                src={myPhoto}
+                alt={profile?.displayName || 'প্রোফাইল'}
+                referrerPolicy="no-referrer"
+                className="h-10 w-10 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+              />
+            ) : (
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-teal-700 text-sm font-bold text-white shrink-0">
+                {(profile?.displayName || user.displayName || 'S').slice(0, 1).toUpperCase()}
+              </span>
+            );
+          })()}
           <textarea
             rows={2}
             maxLength={FIELD_LIMITS.POST_TEXT_MAX}
@@ -562,7 +598,7 @@ export function FeedView() {
             <select
               value={mediaType}
               onChange={(e) => setMediaType(e.target.value as PostMediaType)}
-              className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-2 text-xs font-semibold"
+              className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-2 text-base sm:text-xs font-semibold"
             >
               <option value="image">ছবির লিংক</option>
               <option value="video">YouTube / ভিডিও লিংক</option>
@@ -603,12 +639,12 @@ export function FeedView() {
 
         {/* Composer Action Row */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-0.5 sm:gap-1 overflow-x-auto no-scrollbar scroll-touch max-w-full">
             <button
               type="button"
               disabled={uploading}
               onClick={() => imageInputRef.current?.click()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2 sm:px-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
               title="ফোন থেকে ছবি আপলোড"
             >
               <ImageIcon className="h-4 w-4" />
@@ -618,7 +654,7 @@ export function FeedView() {
               type="button"
               disabled={uploading}
               onClick={() => videoInputRef.current?.click()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2 sm:px-2.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
               title="ফোন থেকে ভিডিও আপলোড"
             >
               <Video className="h-4 w-4" />
@@ -628,7 +664,7 @@ export function FeedView() {
               type="button"
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50 active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2 sm:px-2.5 text-xs font-semibold text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/50 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
               title="ফোন থেকে যেকোনো ফাইল (PDF, অডিও, DOC, PPT, ZIP ইত্যাদি)"
             >
               <Upload className="h-4 w-4" />
@@ -641,7 +677,7 @@ export function FeedView() {
                 setShowLinkInput((v) => !v);
                 if (!showLinkInput && mediaType === 'none') setMediaType('video');
               }}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all whitespace-nowrap cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl px-2 sm:px-2.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 active:scale-95 transition-all whitespace-nowrap shrink-0 cursor-pointer"
               title="লিংক যুক্ত করো"
             >
               <Link2 className="h-4 w-4" />
@@ -654,7 +690,7 @@ export function FeedView() {
               value={postSubject}
               onChange={(e) => setPostSubject(e.target.value)}
               aria-label="বিষয় ট্যাগ"
-              className="max-w-[160px] flex-1 sm:flex-none rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs text-slate-700 dark:text-slate-200"
+              className="max-w-[170px] flex-1 sm:flex-none rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-base sm:text-xs text-slate-700 dark:text-slate-200"
             >
               <option value="">বিষয় (ঐচ্ছিক)</option>
               {SUBJECTS.map((s) => (
@@ -733,6 +769,7 @@ export function FeedView() {
             const canDelete = post.authorId === user.uid || isAdmin;
             const ytEmbed = post.mediaType === 'video' ? toYouTubeEmbedUrl(post.mediaUrl) : null;
             const commentsOpen = openCommentsPostId === post.id;
+            const author = resolveMember(post.authorId, post.authorName, post.authorPhoto);
 
             return (
               <article
@@ -741,29 +778,38 @@ export function FeedView() {
               >
                 {/* Post Header */}
                 <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-2.5">
-                  <div className="flex items-center gap-3 min-w-0">
-                    {post.authorPhoto ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectProfile?.(post.authorId)}
+                    className="flex items-center gap-3 min-w-0 text-left hover:opacity-85 transition-opacity cursor-pointer"
+                  >
+                    {author.photoURL && isSafePhotoUrl(author.photoURL) ? (
                       <img
-                        src={post.authorPhoto}
-                        alt={post.authorName}
+                        src={author.photoURL}
+                        alt={author.displayName}
                         referrerPolicy="no-referrer"
                         className="h-10 w-10 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
                       />
                     ) : (
                       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-200 dark:bg-slate-700 text-sm font-bold text-slate-700 dark:text-slate-100 shrink-0">
-                        {post.authorName.slice(0, 1).toUpperCase()}
+                        {author.displayName.slice(0, 1).toUpperCase()}
                       </span>
                     )}
                     <div className="min-w-0">
                       <p className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                        {post.authorName}
+                        {author.displayName}
+                        {author.username ? (
+                          <span className="ml-1.5 text-[11px] font-medium text-teal-700 dark:text-teal-400">
+                            @{author.username}
+                          </span>
+                        ) : null}
                       </p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                         {post.authorClass || 'সদস্য'}
                         {post.subject ? ` · ${post.subject}` : ''} · {formatTimestampBn(post.createdAt)}
                       </p>
                     </div>
-                  </div>
+                  </button>
                   {canDelete && (
                     <button
                       type="button"
@@ -876,25 +922,58 @@ export function FeedView() {
                   </div>
                 )}
 
+                {/* Engagement Summary Row (click to see who liked / commented) */}
+                {(post.likesCount > 0 || post.commentsCount > 0) && (
+                  <div className="flex items-center justify-between gap-2 px-4 py-2 border-b border-slate-100 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
+                    {post.likesCount > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => void openLikesModal(post)}
+                        className="inline-flex items-center gap-1.5 min-w-0 font-semibold text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:underline cursor-pointer"
+                      >
+                        <Heart className="h-3.5 w-3.5 fill-rose-500 text-rose-500 shrink-0" />
+                        <span className="truncate">
+                          <span className="font-mono-num">{post.likesCount}</span> জন লাইক দিয়েছেন<span className="hidden sm:inline"> — তালিকা দেখো</span>
+                        </span>
+                      </button>
+                    ) : (
+                      <span />
+                    )}
+                    {post.commentsCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenCommentsPostId(commentsOpen ? null : post.id);
+                          setCommentText('');
+                        }}
+                        className="font-semibold text-slate-600 dark:text-slate-300 hover:text-teal-700 dark:hover:text-teal-400 hover:underline cursor-pointer whitespace-nowrap"
+                      >
+                        <span className="font-mono-num">{post.commentsCount}</span>টি কমেন্ট
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 {/* Action Bar */}
                 <div className="grid grid-cols-3 divide-x divide-slate-100 dark:divide-slate-800 px-2 py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleLike(post)}
-                    className={`flex h-10 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-                      isLiked
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
-                    }`}
-                  >
-                    <Heart
-                      className={`h-4 w-4 ${isLiked ? 'fill-current' : ''} ${
-                        animLikeId === post.id ? 'animate-like-pop' : ''
+                  <div className="flex h-10 items-center justify-center">
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleLike(post)}
+                      className={`flex h-full flex-1 items-center justify-center gap-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                        isLiked
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                       }`}
-                    />
-                    <span className="font-mono-num">{post.likesCount}</span>
-                    <span className="hidden sm:inline">লাইক</span>
-                  </button>
+                    >
+                      <Heart
+                        className={`h-4 w-4 ${isLiked ? 'fill-current' : ''} ${
+                          animLikeId === post.id ? 'animate-like-pop' : ''
+                        }`}
+                      />
+                      <span>{isLiked ? 'লাইক করা' : 'লাইক'}</span>
+                    </button>
+                  </div>
 
                   <button
                     type="button"
@@ -947,29 +1026,41 @@ export function FeedView() {
                       <div className="space-y-2.5 max-h-60 overflow-y-auto scroll-touch">
                         {comments.map((cmt) => {
                           const canDelCmt = cmt.authorId === user.uid || isAdmin;
+                          const cAuthor = resolveMember(cmt.authorId, cmt.authorName, cmt.authorPhoto);
                           return (
                             <div key={cmt.id} className="flex items-start gap-2.5">
-                              {cmt.authorPhoto ? (
-                                <img
-                                  src={cmt.authorPhoto}
-                                  alt={cmt.authorName}
-                                  referrerPolicy="no-referrer"
-                                  className="h-7 w-7 rounded-full object-cover shrink-0 mt-0.5"
-                                />
-                              ) : (
-                                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 dark:bg-slate-700 text-[11px] font-bold shrink-0 mt-0.5">
-                                  {cmt.authorName.slice(0, 1).toUpperCase()}
-                                </span>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => onSelectProfile?.(cmt.authorId)}
+                                className="shrink-0 mt-0.5 cursor-pointer"
+                                aria-label={`${cAuthor.displayName}-এর প্রোফাইল`}
+                              >
+                                {cAuthor.photoURL && isSafePhotoUrl(cAuthor.photoURL) ? (
+                                  <img
+                                    src={cAuthor.photoURL}
+                                    alt={cAuthor.displayName}
+                                    referrerPolicy="no-referrer"
+                                    className="h-7 w-7 rounded-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 dark:bg-slate-700 text-[11px] font-bold">
+                                    {cAuthor.displayName.slice(0, 1).toUpperCase()}
+                                  </span>
+                                )}
+                              </button>
                               <div className="flex-1 min-w-0 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 px-3 py-2">
                                 <div className="flex items-center justify-between gap-2">
-                                  <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                                    {cmt.authorName}
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectProfile?.(cmt.authorId)}
+                                    className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate hover:text-teal-700 dark:hover:text-teal-400 cursor-pointer text-left"
+                                  >
+                                    {cAuthor.displayName}
                                     <span className="font-normal text-slate-400">
                                       {' '}
                                       · {formatTimestampBn(cmt.createdAt)}
                                     </span>
-                                  </p>
+                                  </button>
                                   {canDelCmt && (
                                     <button
                                       type="button"
@@ -1021,6 +1112,97 @@ export function FeedView() {
         </div>
       )}
 
+      {/* Who Liked Modal / Bottom Sheet */}
+      {likesModalPost && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/55 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setLikesModalPost(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="animate-pop-in w-full max-w-md max-h-[80dvh] flex flex-col rounded-t-2xl sm:rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-xl pb-safe"
+          >
+            <div className="sm:hidden mx-auto mt-2.5 mb-1 h-1.5 w-10 rounded-full bg-slate-300 dark:bg-slate-700 shrink-0" />
+            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 sm:px-5 py-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <Heart className="h-4 w-4 fill-rose-500 text-rose-500 shrink-0" />
+                <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+                  যারা লাইক দিয়েছেন (<span className="font-mono-num">{likesList.length || likesModalPost.likesCount}</span>)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLikesModalPost(null)}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                aria-label="বন্ধ করো"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto scroll-touch px-4 sm:px-5 py-3 divide-y divide-slate-100 dark:divide-slate-800">
+              {loadingLikes ? (
+                <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-500">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  তালিকা লোড হচ্ছে...
+                </div>
+              ) : likesList.length === 0 ? (
+                <p className="py-8 text-center text-xs text-slate-500">
+                  এখনো কোনো লাইকের তথ্য পাওয়া যায়নি।
+                </p>
+              ) : (
+                likesList.map((liker) => {
+                  const r = resolveMember(liker.userId, liker.userName, liker.userPhoto);
+                  const displayName = r.displayName || 'ফ্যামিলি মেম্বার';
+                  return (
+                    <button
+                      key={liker.userId}
+                      type="button"
+                      onClick={() => {
+                        setLikesModalPost(null);
+                        onSelectProfile?.(liker.userId);
+                      }}
+                      className="w-full flex items-center justify-between gap-3 py-2.5 text-left hover:opacity-85 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        {r.photoURL && isSafePhotoUrl(r.photoURL) ? (
+                          <img
+                            src={r.photoURL}
+                            alt={displayName}
+                            referrerPolicy="no-referrer"
+                            className="h-9 w-9 rounded-full object-cover shrink-0 border border-slate-200 dark:border-slate-700"
+                          />
+                        ) : (
+                          <span className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-100 dark:bg-rose-950/60 text-xs font-bold text-rose-700 dark:text-rose-300 shrink-0">
+                            {displayName.slice(0, 1).toUpperCase()}
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {displayName}
+                            {r.username ? (
+                              <span className="ml-1 text-[11px] font-medium text-teal-700 dark:text-teal-400">
+                                @{r.username}
+                              </span>
+                            ) : null}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                            {liker.userClass || 'ফ্যামিলি সদস্য'} · {formatTimestampBn(liker.createdAt)}
+                          </p>
+                        </div>
+                      </div>
+                      <Heart className="h-4 w-4 fill-rose-500 text-rose-500 shrink-0" />
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Fullscreen Image Lightbox */}
       {zoomImageUrl && (
         <div
@@ -1032,7 +1214,7 @@ export function FeedView() {
           <button
             type="button"
             onClick={() => setZoomImageUrl('')}
-            className="absolute top-4 right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
+            className="absolute top-[calc(1rem+env(safe-area-inset-top,0px))] right-4 flex h-10 w-10 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25 cursor-pointer"
             aria-label="বন্ধ করো"
           >
             <X className="h-5 w-5" />

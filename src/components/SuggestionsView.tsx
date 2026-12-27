@@ -1,8 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
-  Bot,
   Copy,
+  Download,
   ExternalLink,
   FileText,
   Headphones,
@@ -52,9 +52,10 @@ import {
   getFileExtLabel,
   isAudioUrl,
   isDirectVideoUrl,
+  isGoogleDriveUrl,
   isPdfUrl,
   isSafeHttpUrl,
-  toDrivePreviewUrl,
+  toPdfViewerUrl,
   toYouTubeEmbedUrl,
   uploadStudyAsset,
 } from '../lib/storage';
@@ -68,6 +69,7 @@ import {
   generateSafeId,
 } from '../types';
 import { useAuth } from './AuthContext';
+import { PdfCanvasViewer } from './PdfCanvasViewer';
 import { SafeImage } from './SafeImage';
 
 export function SuggestionsView() {
@@ -86,6 +88,7 @@ export function SuggestionsView() {
   // Viewer Modal
   const [selected, setSelected] = useState<Suggestion | null>(null);
   const [copiedId, setCopiedId] = useState('');
+  const [showFallbackFrame, setShowFallbackFrame] = useState(false);
 
   // Create Modal
   const [showCreate, setShowCreate] = useState(false);
@@ -113,12 +116,16 @@ export function SuggestionsView() {
 
   const [noteVisibility, setNoteVisibility] = useState<'group' | 'private'>(isAdmin ? 'group' : 'private');
   const [saving, setSaving] = useState(false);
-  const [aiDrafting, setAiDrafting] = useState(false);
   const [formError, setFormError] = useState('');
 
   useEffect(() => {
     setNoteVisibility(isAdmin ? 'group' : 'private');
   }, [isAdmin]);
+
+  // Reset fallback iframe toggle whenever user opens a different suggestion
+  useEffect(() => {
+    setShowFallbackFrame(false);
+  }, [selected?.id, selected?.pdfUrl]);
 
   useEffect(() => {
     if (!authReady || !user) {
@@ -132,7 +139,7 @@ export function SuggestionsView() {
     async function loadSuggestions() {
       setLoading(true);
       try {
-        const [groupSnap, privateSnap, bookmarkSnap] = await Promise.all([
+        const [groupRes, privateRes, bookmarkRes] = await Promise.allSettled([
           getDocs(query(collection(db, 'suggestions'), where('visibility', '==', 'group'), limit(60))),
           getDocs(
             query(
@@ -142,17 +149,25 @@ export function SuggestionsView() {
               limit(60)
             )
           ),
-          getDocs(query(collection(db, 'users', user!.uid, 'bookmarks'), where('suggestionId', '!=', ''), limit(100))),
+          getDocs(query(collection(db, 'users', user!.uid, 'bookmarks'), limit(100))),
         ]);
         if (cancelled) return;
         const map = new Map<string, Suggestion>();
-        for (const d of groupSnap.docs) {
-          const item = d.data() as Suggestion;
-          map.set(item.id, item);
+        if (groupRes.status === 'fulfilled') {
+          for (const d of groupRes.value.docs) {
+            const item = d.data() as Suggestion;
+            map.set(item.id, item);
+          }
+        } else {
+          console.error('Group suggestions load error:', groupRes.reason);
         }
-        for (const d of privateSnap.docs) {
-          const item = d.data() as Suggestion;
-          map.set(item.id, item);
+        if (privateRes.status === 'fulfilled') {
+          for (const d of privateRes.value.docs) {
+            const item = d.data() as Suggestion;
+            map.set(item.id, item);
+          }
+        } else {
+          console.error('Private notes load error:', privateRes.reason);
         }
         const list = Array.from(map.values());
         list.sort((a, b) => {
@@ -161,7 +176,12 @@ export function SuggestionsView() {
         });
         setSuggestions(list);
 
-        setBookmarkedIds(new Set(bookmarkSnap.docs.map((d) => d.id)));
+        if (bookmarkRes.status === 'fulfilled') {
+          setBookmarkedIds(new Set(bookmarkRes.value.docs.map((d) => d.id)));
+        } else {
+          console.error('Bookmarks load error:', bookmarkRes.reason);
+          setBookmarkedIds(new Set());
+        }
 
         const publicList = list.filter((s) => s.visibility === 'group');
         const upvoteChecks = await Promise.all(
@@ -420,42 +440,6 @@ export function SuggestionsView() {
     }
   }
 
-  async function handleAiDraft() {
-    if (!title.trim() && !chapter.trim()) {
-      setFormError('AI খসড়া তৈরি করতে শিরোনাম অথবা অধ্যায়ের নাম লেখো।');
-      return;
-    }
-    setAiDrafting(true);
-    setFormError('');
-    try {
-      const response = await fetch('/api/ai/tutor', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          prompt: `একটি পরিষ্কার ও গোছানো ${CATEGORY_LABELS_BN[category]} তৈরি করো।
-শিরোনাম: ${title || chapter}
-শ্রেণি: ${CLASS_LABELS_BN[studentClass]}
-বিষয়: ${subject}
-অধ্যায়: ${chapter || 'গুরুত্বপূর্ণ অংশসমূহ'}
-
-বুলেট পয়েন্ট ও ছোট টেবিল ব্যবহার করে বাংলায় পরীক্ষার জন্য সবচেয়ে জরুরি প্রশ্ন, সূত্র ও টিপস সাজিয়ে দাও।`,
-          studentClass,
-          subject,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok || !data?.answer) {
-        setFormError(data?.error || 'AI খসড়া তৈরি করতে পারেনি।');
-        return;
-      }
-      setContent(String(data.answer).slice(0, FIELD_LIMITS.SUGGESTION_CONTENT_MAX));
-    } catch {
-      setFormError('AI খসড়া আনার সময় নেটওয়ার্ক সমস্যা হয়েছে।');
-    } finally {
-      setAiDrafting(false);
-    }
-  }
-
   async function handleCreateSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!user) return;
@@ -562,20 +546,25 @@ export function SuggestionsView() {
     }
   }
 
-  const selectedPdfEmbed = selected && !isAudioUrl(selected.pdfUrl) ? toDrivePreviewUrl(selected.pdfUrl) : null;
+  const selectedIsAudio = Boolean(selected && isAudioUrl(selected.pdfUrl));
+  const selectedIsDrive = Boolean(selected && !selectedIsAudio && isGoogleDriveUrl(selected.pdfUrl));
+  const selectedIsDirectPdf = Boolean(
+    selected && !selectedIsAudio && !selectedIsDrive && isPdfUrl(selected.pdfUrl, selected.pdfName)
+  );
+  const selectedPdfEmbed = selected && !selectedIsAudio ? toPdfViewerUrl(selected.pdfUrl) : null;
   const selectedYoutubeEmbed = selected ? toYouTubeEmbedUrl(selected.videoUrl) : null;
   const anyUploading = uploadingPdf || uploadingPhoto || uploadingVideo || uploadingAny;
   const hasCreateAttachment = Boolean(pdfUrl.trim() || imageUrl.trim() || videoUrl.trim() || extraLink.trim());
 
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-8 pb-24 md:pb-12">
+    <div className="mx-auto max-w-7xl px-3 sm:px-6 lg:px-8 py-4 sm:py-8 space-y-5 sm:space-y-8 pb-16 md:pb-12">
       {/* Banner Header */}
       <section className="grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden items-stretch">
-        <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-center space-y-4">
+        <div className="lg:col-span-7 p-4 sm:p-8 flex flex-col justify-center space-y-4">
           <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
             SSC Success Point Family · নোটস, PDF ও মিডিয়া লাইব্রেরি
           </p>
-          <h1 className="font-display text-3xl sm:text-4xl font-bold text-slate-900 dark:text-slate-50 leading-tight">
+          <h1 className="font-display text-2xl sm:text-4xl font-bold text-slate-900 dark:text-slate-50 leading-tight">
             সাজেশন, PDF, ছবি ও শর্ট নোটস হাব
           </h1>
           <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
@@ -668,7 +657,7 @@ export function SuggestionsView() {
               <select
                 value={classFilter}
                 onChange={(e) => setClassFilter(e.target.value as SuggestionClassFilter)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:border-teal-600 focus:outline-none"
+                className="flex-1 min-w-[130px] sm:flex-none rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-200 focus:border-teal-600 focus:outline-none"
               >
                 {SUGGESTION_CLASS_OPTIONS.map((c) => (
                   <option key={c} value={c}>
@@ -680,7 +669,7 @@ export function SuggestionsView() {
               <select
                 value={subjectFilter}
                 onChange={(e) => setSubjectFilter(e.target.value)}
-                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:border-teal-600 focus:outline-none max-w-[210px]"
+                className="flex-1 min-w-[130px] sm:flex-none sm:max-w-[210px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-xs font-semibold text-slate-800 dark:text-slate-200 focus:border-teal-600 focus:outline-none"
               >
                 <option value="All">সব বিষয় / বই ({SUBJECTS.length})</option>
                 {SUBJECTS.map((s) => (
@@ -698,7 +687,7 @@ export function SuggestionsView() {
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 placeholder="বিষয়, PDF বা অধ্যায় খুঁজো..."
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 pl-9 pr-3 py-2 text-base sm:text-sm text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-600/20"
               />
             </div>
           </section>
@@ -918,7 +907,7 @@ export function SuggestionsView() {
 
               {/* Attached Audio / PDF / Any Study File Box + Preview */}
               {selected.pdfUrl && isSafeHttpUrl(selected.pdfUrl) && (
-                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 space-y-3">
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-3 sm:p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       {isAudioUrl(selected.pdfUrl) ? (
@@ -932,30 +921,73 @@ export function SuggestionsView() {
                         {selected.pdfName || (isAudioUrl(selected.pdfUrl) ? 'সংযুক্ত অডিও / ভয়েস নোট' : 'সংযুক্ত নোট ফাইল')}
                       </span>
                     </div>
-                    <a
-                      href={selected.pdfUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      download={selected.pdfUrl.startsWith('/api/uploads/') ? selected.pdfName || true : undefined}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap shrink-0"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      {isPdfUrl(selected.pdfUrl) || selectedPdfEmbed ? 'PDF খোলো / ডাউনলোড' : 'ফাইল খোলো / ডাউনলোড'}
-                    </a>
+                    <div className="w-full sm:w-auto flex flex-wrap items-center gap-2">
+                      <a
+                        href={selected.pdfUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 whitespace-nowrap"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        পূর্ণ স্ক্রিনে পড়ো
+                      </a>
+                      <a
+                        href={selected.pdfUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        download={selected.pdfName || true}
+                        className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        ডাউনলোড করো
+                      </a>
+                    </div>
                   </div>
-                  {isAudioUrl(selected.pdfUrl) ? (
+
+                  {selectedIsAudio ? (
                     <audio
                       src={selected.pdfUrl}
                       controls
                       preload="metadata"
                       className="w-full"
                     />
-                  ) : selectedPdfEmbed ? (
-                    <iframe
-                      src={selectedPdfEmbed}
-                      title={selected.pdfName || selected.title}
-                      className="w-full h-80 rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+                  ) : selectedIsDirectPdf && !showFallbackFrame ? (
+                    <PdfCanvasViewer
+                      url={selected.pdfUrl}
+                      fileName={selected.pdfName}
+                      onTryFallbackViewer={selectedPdfEmbed ? () => setShowFallbackFrame(true) : undefined}
                     />
+                  ) : selectedIsDrive && selectedPdfEmbed ? (
+                    <div className="space-y-2">
+                      <iframe
+                        src={selectedPdfEmbed}
+                        title={selected.pdfName || selected.title}
+                        className="w-full h-96 sm:h-[460px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+                      />
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Brave বা কোনো ব্রাউজারে প্রিভিউ ব্লক দেখালে উপরের &ldquo;পূর্ণ স্ক্রিনে পড়ো&rdquo; বা &ldquo;ডাউনলোড করো&rdquo; বাটনে ট্যাপ করো।
+                      </p>
+                    </div>
+                  ) : selectedPdfEmbed && showFallbackFrame ? (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() => setShowFallbackFrame(false)}
+                          className="text-[11px] font-semibold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                        >
+                          অ্যাপের PDF রিডারে ফিরে যাও
+                        </button>
+                      </div>
+                      <iframe
+                        src={selectedPdfEmbed}
+                        title={selected.pdfName || selected.title}
+                        className="w-full h-96 sm:h-[460px] rounded-lg border border-slate-200 dark:border-slate-700 bg-white"
+                      />
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        প্রিভিউ ব্লক দেখালে উপরের &ldquo;পূর্ণ স্ক্রিনে পড়ো&rdquo; বা &ldquo;ডাউনলোড করো&rdquo; বাটনে ট্যাপ করো।
+                      </p>
+                    </div>
                   ) : (
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       এই {getFileExtLabel(selected.pdfUrl, selected.pdfName)} ফাইলটি দেখতে বা সেভ করতে উপরের ডাউনলোড বাটনে ট্যাপ করো।
@@ -1009,7 +1041,7 @@ export function SuggestionsView() {
               )}
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 px-6 py-3 bg-slate-50 dark:bg-slate-800/40">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 dark:border-slate-800 px-4 sm:px-6 py-3 pb-safe bg-slate-50 dark:bg-slate-800/40 shrink-0">
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1113,7 +1145,7 @@ export function SuggestionsView() {
                     if (!chapter.trim()) setChapter(tpl.chapterPlaceholder);
                     setContent(tpl.bodyTemplate);
                   }}
-                  className="w-full rounded-lg border border-teal-600/40 bg-teal-50/50 dark:bg-teal-950/40 px-3 py-2 text-xs font-semibold text-teal-900 dark:text-teal-200 focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-teal-600/40 bg-teal-50/50 dark:bg-teal-950/40 px-3 py-2 text-base sm:text-xs font-semibold text-teal-900 dark:text-teal-200 focus:border-teal-600 focus:outline-none"
                 >
                   <option value="">— যেকোনো বিষয়ের রেডিমেড টেমপ্লেট সিলেক্ট করো —</option>
                   {SUBJECT_NOTE_TEMPLATES.map((tpl) => (
@@ -1136,7 +1168,7 @@ export function SuggestionsView() {
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="যেমন: SSC গণিত অধ্যায় ৯ ত্রিকোণমিতি ফাইনাল সাজেশন"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
                 />
               </div>
 
@@ -1144,7 +1176,7 @@ export function SuggestionsView() {
                 <select
                   value={studentClass}
                   onChange={(e) => setStudentClass(e.target.value as SuggestionClassFilter)}
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm"
                 >
                   {SUGGESTION_CLASS_OPTIONS.map((c) => (
                     <option key={c} value={c}>{CLASS_LABELS_BN[c]}</option>
@@ -1153,7 +1185,7 @@ export function SuggestionsView() {
                 <select
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm"
                 >
                   {SUBJECTS.map((s) => (
                     <option key={s} value={s}>{s}</option>
@@ -1162,7 +1194,7 @@ export function SuggestionsView() {
                 <select
                   value={category}
                   onChange={(e) => setCategory(e.target.value as SuggestionCategory)}
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-sm"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm"
                 >
                   {SUGGESTION_CATEGORIES.map((c) => (
                     <option key={c} value={c}>{CATEGORY_LABELS_BN[c]}</option>
@@ -1176,7 +1208,7 @@ export function SuggestionsView() {
                 value={chapter}
                 onChange={(e) => setChapter(e.target.value)}
                 placeholder="অধ্যায় বা টপিক (ঐচ্ছিক)"
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-sm focus:border-teal-600 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-base sm:text-sm focus:border-teal-600 focus:outline-none"
               />
 
               {/* Attachments Box — Any Safe Phone Upload + Links */}
@@ -1195,7 +1227,7 @@ export function SuggestionsView() {
                     type="button"
                     onClick={() => anyFileInputRef.current?.click()}
                     disabled={anyUploading}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer disabled:opacity-50"
+                    className="w-full sm:w-auto justify-center inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800 cursor-pointer disabled:opacity-50"
                   >
                     <Upload className="h-3.5 w-3.5" />
                     {uploadingAny ? `আপলোড ${uploadPct}%` : 'যেকোনো ফাইল যোগ করো (ফোন থেকে)'}
@@ -1383,15 +1415,6 @@ export function SuggestionsView() {
                   <label className="text-sm font-semibold text-slate-700 dark:text-slate-300">
                     বিস্তারিত সাজেশন / সূত্র / নোট {hasCreateAttachment ? '(ফাইল থাকলে ঐচ্ছিক)' : ''}
                   </label>
-                  <button
-                    type="button"
-                    onClick={() => void handleAiDraft()}
-                    disabled={aiDrafting}
-                    className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 dark:bg-teal-950 px-2.5 py-1 text-xs font-semibold text-teal-800 dark:text-teal-300 hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
-                  >
-                    <Bot className="h-3.5 w-3.5" />
-                    {aiDrafting ? 'তৈরি হচ্ছে...' : 'AI দিয়ে খসড়া তৈরি'}
-                  </button>
                 </div>
                 <textarea
                   required={!hasCreateAttachment}
@@ -1400,7 +1423,7 @@ export function SuggestionsView() {
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
                   placeholder={hasCreateAttachment ? 'চাইলে ফাইলের সাথে কিছু কথা লিখো, অথবা সরাসরি সেভ করো...' : 'নোটের লেখা, সূত্র ও গুরুত্বপূর্ণ প্রশ্নগুলো লিখো...'}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-sm leading-relaxed focus:border-teal-600 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2.5 text-base sm:text-sm leading-relaxed focus:border-teal-600 focus:outline-none"
                 />
               </div>
 
@@ -1434,7 +1457,7 @@ export function SuggestionsView() {
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+              <div className="flex flex-wrap justify-end gap-2 pt-2 pb-1 border-t border-slate-200 dark:border-slate-800">
                 <button
                   type="button"
                   onClick={() => setShowCreate(false)}
