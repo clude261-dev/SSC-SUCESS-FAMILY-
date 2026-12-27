@@ -14,13 +14,14 @@ import {
   ExternalLink,
   FileText,
   Image as ImageIcon,
+  KeyRound,
   Loader2,
   Lock,
   MessageSquareText,
   PenLine,
+  Play,
   Plus,
   Send,
-  Sparkles,
   Trash2,
   Trophy,
   Upload,
@@ -51,6 +52,18 @@ import {
   SUGGESTION_CLASS_OPTIONS,
   formatTimestampBn,
 } from '../lib/constants';
+import {
+  AutomationBotStep,
+  buildBatchPointsAnnouncement,
+  buildMentionTag,
+  computeExamPoints,
+  computeGradeLetter,
+  decodeAnswerKeyFromExam,
+  encodeAnswerKeyIntoQuestionsJson,
+  formatAnswerKeyToText,
+  parseAnswerKeyText,
+  runExamAutomationPipeline,
+} from '../lib/examAutomation';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
 import { isSafePhotoUrl } from '../lib/imageCompress';
 import { getOfflineQuizQuestions } from '../lib/quizBank';
@@ -146,7 +159,8 @@ function parseQuestions(raw: string): QuizQuestion[] {
         typeof q?.question === 'string' &&
         Array.isArray(q?.options) &&
         q.options.length >= 2 &&
-        typeof q?.correctIndex === 'number'
+        typeof q?.correctIndex === 'number' &&
+        !(typeof q?.explanation === 'string' && q.explanation.startsWith('__KEY__:'))
     );
   } catch {
     return [];
@@ -174,13 +188,6 @@ function formatTimer(totalSec: number): string {
   return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
 }
 
-function buildMentionTag(displayName: string, username?: string): string {
-  const cleanUser = (username || '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-  if (cleanUser.length >= 2) return `@${cleanUser}`;
-  const firstWord = (displayName || 'বন্ধু').trim().split(/\s+/)[0].replace(/[@,.:;!?]/g, '');
-  return `@${firstWord || 'বন্ধু'}`;
-}
-
 function parseAiReport(raw?: string): ExamAiReport | null {
   if (!raw) return null;
   try {
@@ -200,13 +207,13 @@ function parseAiReport(raw?: string): ExamAiReport | null {
   }
 }
 
-function buildAiNoteFromReport(report: ExamAiReport): string {
+function buildAutoNoteFromReport(report: ExamAiReport): string {
   const wrongLabels = report.items
     .filter((i) => i.status === 'wrong' || i.status === 'unanswered')
     .map((i) => i.questionLabel)
     .slice(0, 8);
   const parts = [
-    `AI যাচাই: সঠিক ${report.correctCount}টি, ভুল ${report.wrongCount}টি${report.partialCount > 0 ? `, আংশিক ${report.partialCount}টি` : ''}।`,
+    `অটো যাচাই: সঠিক ${report.correctCount}টি, ভুল ${report.wrongCount}টি${report.partialCount > 0 ? `, আংশিক ${report.partialCount}টি` : ''}।`,
   ];
   if (wrongLabels.length > 0) {
     parts.push(`ভুল/বাকি: ${wrongLabels.join(', ')}।`);
@@ -233,6 +240,10 @@ function getOverduePingKey(examId: string, uidsKey: string): string {
   return `ssc_exam_overdue_ping_${examId}_${uidsKey}`;
 }
 
+function getPointsAwardKey(examId: string, userId: string): string {
+  return `ssc_exam_pts_awarded_${examId}_${userId}`;
+}
+
 async function postExamBotMessage(authorUid: string, text: string): Promise<void> {
   const msgId = generateSafeId('exambot');
   await setDoc(doc(db, 'channels', 'exam-help', 'messages', msgId), {
@@ -253,7 +264,7 @@ export function ExamHallView({
   onSelectProfile,
   onActiveTimerChange,
 }: ExamHallViewProps) {
-  const { user, profile, isAdmin } = useAuth();
+  const { user, profile, isAdmin, isSiteOwner } = useAuth();
   const { resolveMember } = useMemberDirectory();
 
   const [exams, setExams] = useState<ExamItem[]>([]);
@@ -292,15 +303,25 @@ export function ExamHallView({
   // Lightbox zoom for images (question paper & answer sheets)
   const [zoomImageUrl, setZoomImageUrl] = useState<{ url: string; name: string } | null>(null);
 
-  // Admin Grading & AI Auto-Grader State (inside result view)
+  // Admin Grading & 8-Bot Automation State (inside result view)
   const [gradingSubId, setGradingSubId] = useState<string | null>(null);
   const [gradeScoreInput, setGradeScoreInput] = useState('');
   const [gradeNoteInput, setGradeNoteInput] = useState('');
   const [savingGrade, setSavingGrade] = useState(false);
   const [gradeError, setGradeError] = useState('');
-  const [aiGrading, setAiGrading] = useState(false);
-  const [aiGradeError, setAiGradeError] = useState('');
   const [aiDraftReport, setAiDraftReport] = useState<ExamAiReport | null>(null);
+  const [singleBotSteps, setSingleBotSteps] = useState<AutomationBotStep[]>([]);
+  const [singleBotWarnings, setSingleBotWarnings] = useState<string[]>([]);
+  const [singleBotPoints, setSingleBotPoints] = useState<number | null>(null);
+  const [singleBotMentionText, setSingleBotMentionText] = useState('');
+
+  // Batch 8-Bot Automation Hub & Answer Key State
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batchNotice, setBatchNotice] = useState('');
+  const [batchSteps, setBatchSteps] = useState<AutomationBotStep[]>([]);
+  const [showKeyEditor, setShowKeyEditor] = useState(false);
+  const [editAnswerKeyText, setEditAnswerKeyText] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
 
   // Live Exam Attendance & Mention Automation State
   const [attendanceList, setAttendanceList] = useState<ExamAttendanceRecord[]>([]);
@@ -318,6 +339,7 @@ export function ExamHallView({
   const [newDuration, setNewDuration] = useState(15);
   const [newPassPercent, setNewPassPercent] = useState(40);
   const [newTotalMarks, setNewTotalMarks] = useState(20);
+  const [newAnswerKeyText, setNewAnswerKeyText] = useState('');
   const [newPaperUrl, setNewPaperUrl] = useState('');
   const [newPaperName, setNewPaperName] = useState('');
   const [newPaperType, setNewPaperType] = useState<'image' | 'pdf' | 'file' | ''>('');
@@ -878,7 +900,10 @@ export function ExamHallView({
       }
       setGradingSubId(null);
       setAiDraftReport(null);
-      setAiGradeError('');
+      setSingleBotSteps([]);
+      setSingleBotWarnings([]);
+      setSingleBotPoints(null);
+      setSingleBotMentionText('');
     } catch (err) {
       setGradeError('নম্বর সেভ করা যায়নি। আবার চেষ্টা করো।');
       handleFirestoreError(err, OperationType.UPDATE, `exams/${activeExam.id}/submissions/${sub.userId}`);
@@ -887,46 +912,249 @@ export function ExamHallView({
     }
   }
 
-  async function handleRunAiGrader(sub: ExamSubmission) {
-    if (!user || !isAdmin || !activeExam || aiGrading) return;
-    setAiGrading(true);
-    setAiGradeError('');
+  // Decode Answer Key cleanly for current active exam (auto-uses MCQ options or written KEY entries)
+  const activeAnswerKey = useMemo(() => {
+    if (!activeExam) return [];
+    return decodeAnswerKeyFromExam(activeExam, examQuestions);
+  }, [activeExam, examQuestions]);
+
+  // Sync Answer Key editor text when switching active exam
+  useEffect(() => {
+    if (!activeExam) {
+      setEditAnswerKeyText('');
+      setShowKeyEditor(false);
+      setBatchSteps([]);
+      setBatchNotice('');
+      return;
+    }
+    setEditAnswerKeyText(formatAnswerKeyToText(decodeAnswerKeyFromExam(activeExam, examQuestions)));
+  }, [activeExam?.id, activeExam?.questionsJson, examQuestions]);
+
+  function handleRunSingleBotPipeline(sub: ExamSubmission) {
+    if (!activeExam || !isAdmin) return;
+    const m = resolveMember(sub.userId, sub.userName, sub.userPhoto);
+    const manualNum =
+      activeExam.examMode === 'written' && activeAnswerKey.length === 0 && gradeScoreInput.trim() !== ''
+        ? Number(gradeScoreInput)
+        : null;
+    const res = runExamAutomationPipeline({
+      exam: activeExam,
+      submission: sub,
+      mcqQuestions: examQuestions,
+      answerKey: activeAnswerKey,
+      studentName: m.displayName,
+      studentUsername: m.username,
+      manualScoreOverride: manualNum,
+    });
+    setAiDraftReport(res.report);
+    setSingleBotSteps(res.botSteps);
+    setSingleBotWarnings(res.warnings);
+    setSingleBotPoints(res.computedPoints);
+    setSingleBotMentionText(res.mentionPointText);
+    setGradeScoreInput(String(res.report.suggestedScore));
+    setGradeNoteInput(buildAutoNoteFromReport(res.report));
+    setGradeError('');
+  }
+
+  async function handleSaveAnswerKey() {
+    if (!activeExam || !isAdmin || savingKey) return;
+    setSavingKey(true);
     try {
-      const idToken = await user.getIdToken();
-      const subFiles = parseAnswerFiles(sub.answerFilesJson);
-      const m = resolveMember(sub.userId, sub.userName, sub.userPhoto);
-      const resp = await fetch('/api/exam-ai-grade', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({
-          examTitle: activeExam.title,
-          subject: activeExam.subject,
-          examMode: activeExam.examMode || 'mcq',
-          totalMarks: Math.max(1, sub.totalQuestions || activeExam.questionCount || 20),
-          description: activeExam.description || '',
-          questions: examQuestions,
-          questionPaperUrl: activeExam.questionPaperUrl || '',
-          questionPaperType: activeExam.questionPaperType || '',
-          answerText: sub.answerText || '',
-          answerFiles: subFiles,
-          studentName: m.displayName,
-        }),
-      });
-      const data = (await resp.json().catch(() => ({}))) as { report?: ExamAiReport; error?: string };
-      if (!resp.ok || !data.report) {
-        setAiGradeError(data.error || 'AI দিয়ে খাতা যাচাই করা যায়নি। আবার চেষ্টা করো।');
+      const entries = parseAnswerKeyText(editAnswerKeyText);
+      const packed = encodeAnswerKeyIntoQuestionsJson(entries);
+      if (packed.length > FIELD_LIMITS.EXAM_QUESTIONS_JSON_MAX) {
+        setBatchNotice('উত্তরমালা অনেক বড় হয়ে গেছে — কিছু লাইন কমাও।');
         return;
       }
-      setAiDraftReport(data.report);
-      setGradeScoreInput(String(data.report.suggestedScore));
-      setGradeNoteInput(buildAiNoteFromReport(data.report));
+      await updateDoc(doc(db, 'exams', activeExam.id), {
+        questionsJson: packed,
+        updatedAt: serverTimestamp(),
+      });
+      setActiveExam((prev) => (prev ? { ...prev, questionsJson: packed } : prev));
+      setShowKeyEditor(false);
+      setBatchNotice(`✅ উত্তরমালা সেভ হয়েছে (${entries.length}টি প্রশ্ন) — এখন ৮-বট অটো যাচাই চালাতে পারো!`);
+      window.setTimeout(() => setBatchNotice(''), 4500);
     } catch {
-      setAiGradeError('ইন্টারনেট বা সার্ভারের সমস্যার কারণে AI যাচাই সম্পন্ন হয়নি।');
+      setBatchNotice('উত্তরমালা সেভ করা যায়নি। আবার চেষ্টা করো।');
     } finally {
-      setAiGrading(false);
+      setSavingKey(false);
+    }
+  }
+
+  async function handleMentionSingleStudentPoints(sub: ExamSubmission, customText?: string) {
+    if (!user || !isAdmin || !activeExam || sendingMention) return;
+    const m = resolveMember(sub.userId, sub.userName, sub.userPhoto);
+    const maxMarks = Math.max(1, sub.totalQuestions || activeExam.questionCount || 20);
+    const score =
+      gradingSubId === sub.userId && gradeScoreInput.trim() !== ''
+        ? Math.max(0, Math.min(maxMarks, Math.round(Number(gradeScoreInput) || 0)))
+        : sub.score;
+    const pct = Math.round((score / maxMarks) * 100);
+    const passed = pct >= activeExam.passPercent;
+    const gradeLetter = computeGradeLetter(pct, passed);
+    const pts = singleBotPoints !== null && gradingSubId === sub.userId
+      ? singleBotPoints
+      : computeExamPoints(pct, passed);
+    const tag = buildMentionTag(m.displayName, m.username);
+    const msg =
+      customText ||
+      `🎉 ${tag} (${m.displayName}) — "${activeExam.title}" ফলাফল প্রকাশ!\n` +
+      `📊 নম্বর: ${score}/${maxMarks} (${pct}%) · গ্রেড: ${gradeLetter} · ${passed ? '✅ উত্তীর্ণ' : '❌ অনুত্তীর্ণ'}\n` +
+      `⭐ অর্জিত পয়েন্ট: +${pts} পয়েন্ট!`;
+
+    setSendingMention(true);
+    try {
+      await postExamBotMessage(user.uid, msg);
+      if (isSiteOwner) {
+        const key = getPointsAwardKey(activeExam.id, sub.userId);
+        if (localStorage.getItem(key) !== '1') {
+          try {
+            await updateDoc(doc(db, 'users', sub.userId), {
+              points: increment(pts),
+              updatedAt: serverTimestamp(),
+            });
+            localStorage.setItem(key, '1');
+          } catch {
+            // Non-blocking if profile not yet synced
+          }
+        }
+      }
+      setBatchNotice(`✅ ${tag}-কে মেনশন করে ফলাফল ও +${pts} পয়েন্ট #exam-help চ্যানেলে পাঠানো হয়েছে!`);
+      window.setTimeout(() => setBatchNotice(''), 4500);
+    } catch {
+      setBatchNotice('চ্যাটে মেনশন পাঠানো যায়নি — একটু পরে আবার চেষ্টা করো।');
+    } finally {
+      setSendingMention(false);
+    }
+  }
+
+  async function handleRunBatchAutomation() {
+    if (!user || !isAdmin || !activeExam || batchRunning || meritList.length === 0) return;
+    setBatchRunning(true);
+    setBatchNotice('');
+    try {
+      const updatedList: ExamSubmission[] = [];
+      let sampleSteps: AutomationBotStep[] = [];
+      let warnCount = 0;
+
+      for (const sub of meritList) {
+        const m = resolveMember(sub.userId, sub.userName, sub.userPhoto);
+        // For written exams without answer key, preserve admin's existing score while still running all 8 bots
+        const manualOverride =
+          activeExam.examMode === 'written' && activeAnswerKey.length === 0 ? sub.score : null;
+        const pipe = runExamAutomationPipeline({
+          exam: activeExam,
+          submission: sub,
+          mcqQuestions: examQuestions,
+          answerKey: activeAnswerKey,
+          studentName: m.displayName,
+          studentUsername: m.username,
+          manualScoreOverride: manualOverride,
+        });
+        const reportJson = safeCompactAiReportJson(pipe.report);
+        const note = buildAutoNoteFromReport(pipe.report);
+        const maxMarks = pipe.report.totalMarks;
+        const nextSub: ExamSubmission = {
+          ...sub,
+          score: pipe.report.suggestedScore,
+          totalQuestions: maxMarks,
+          percentage: pipe.percentage,
+          passed: pipe.passed,
+          graded: true,
+          teacherNote: note,
+          aiReportJson: reportJson,
+        };
+        await updateDoc(doc(db, 'exams', activeExam.id, 'submissions', sub.userId), {
+          score: nextSub.score,
+          totalQuestions: nextSub.totalQuestions,
+          percentage: nextSub.percentage,
+          passed: nextSub.passed,
+          graded: true,
+          teacherNote: note,
+          aiReportJson: reportJson,
+        });
+        updatedList.push(nextSub);
+        sampleSteps = pipe.botSteps;
+        if (pipe.warnings.length > 0) warnCount += 1;
+      }
+
+      updatedList.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return (a.durationSeconds ?? 99999) - (b.durationSeconds ?? 99999);
+      });
+      setMeritList(updatedList);
+      setBatchSteps(sampleSteps);
+      setBatchNotice(
+        `✅ ৮টি বট মোট ${updatedList.length}টি খাতা চেক, রিসেক ও যোগ করে সেভ করেছে!` +
+        (warnCount > 0 ? ` (${warnCount}টি খাতায় সতর্কতা — চাইলে খাতা দেখো থেকে যাচাই করো)` : '')
+      );
+    } catch {
+      setBatchNotice('সব খাতা অটো চেক করতে সমস্যা হয়েছে। একটু পরে আবার চেষ্টা করো।');
+    } finally {
+      setBatchRunning(false);
+    }
+  }
+
+  async function handleAnnounceBatchPoints() {
+    if (!user || !isAdmin || !activeExam || sendingMention || meritList.length === 0) return;
+    setSendingMention(true);
+    try {
+      const gradedSorted = [...meritList].sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        return (a.durationSeconds ?? 99999) - (b.durationSeconds ?? 99999);
+      });
+      const rows = gradedSorted.map((sub, idx) => {
+        const m = resolveMember(sub.userId, sub.userName, sub.userPhoto);
+        const rank = idx + 1;
+        const pct = Math.round((sub.score / Math.max(1, sub.totalQuestions)) * 100);
+        const passed = pct >= activeExam.passPercent;
+        const gradeLetter = computeGradeLetter(pct, passed);
+        const points = computeExamPoints(pct, passed, rank);
+        return {
+          userId: sub.userId,
+          displayName: m.displayName,
+          username: m.username,
+          score: sub.score,
+          totalMarks: sub.totalQuestions,
+          percentage: pct,
+          passed,
+          gradeLetter,
+          points,
+          rank,
+        };
+      });
+
+      const msg = buildBatchPointsAnnouncement({ exam: activeExam, rows });
+      await postExamBotMessage(user.uid, msg);
+
+      // If Site Owner clicks, also award real Firestore profile points safely once per student per exam
+      let awardedReal = 0;
+      if (isSiteOwner) {
+        for (const r of rows) {
+          const key = getPointsAwardKey(activeExam.id, r.userId);
+          try {
+            if (localStorage.getItem(key) === '1') continue;
+            await updateDoc(doc(db, 'users', r.userId), {
+              points: increment(r.points),
+              updatedAt: serverTimestamp(),
+            });
+            localStorage.setItem(key, '1');
+            awardedReal += 1;
+          } catch {
+            // Skip silently if a member profile cannot be incremented
+          }
+        }
+      }
+
+      setBatchNotice(
+        `🎉 ${rows.length} জনকে @মেনশন করে মেধা তালিকা ও পয়েন্ট #exam-help চ্যানেলে ঘোষণা করা হয়েছে!` +
+        (awardedReal > 0 ? ` (${awardedReal} জনের প্রোফাইলে পয়েন্ট যোগ হয়েছে)` : '')
+      );
+      window.setTimeout(() => setBatchNotice(''), 5500);
+    } catch {
+      setBatchNotice('পয়েন্ট ঘোষণা পাঠানো যায়নি। আবার চেষ্টা করো।');
+    } finally {
+      setSendingMention(false);
     }
   }
 
@@ -1083,6 +1311,12 @@ export function ExamHallView({
         return;
       }
       questionCount = Math.max(1, Math.min(100, Math.round(Number(newTotalMarks) || 20)));
+      if (newAnswerKeyText.trim()) {
+        const keyEntries = parseAnswerKeyText(newAnswerKeyText);
+        if (keyEntries.length > 0) {
+          questionsJson = encodeAnswerKeyIntoQuestionsJson(keyEntries);
+        }
+      }
     }
 
     setCreating(true);
@@ -1117,6 +1351,7 @@ export function ExamHallView({
       setShowCreate(false);
       setNewTitle('');
       setNewDesc('');
+      setNewAnswerKeyText('');
       setNewPaperUrl('');
       setNewPaperName('');
       setNewPaperType('');
@@ -1378,17 +1613,17 @@ export function ExamHallView({
     );
   }
 
-  // Reusable AI Report Card (used in both Admin Grading Panel & Student Result View)
+  // Reusable Automation Report Card (used in both Admin Grading Panel & Student Result View)
   function renderAiReportCard(report: ExamAiReport, compactTitle: string) {
     return (
-      <div className="rounded-xl border border-indigo-200 dark:border-indigo-900 bg-indigo-50/50 dark:bg-indigo-950/25 p-3.5 sm:p-4 space-y-3">
+      <div className="rounded-xl border border-teal-200 dark:border-teal-900 bg-teal-50/50 dark:bg-teal-950/25 p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-bold text-indigo-900 dark:text-indigo-200 inline-flex items-center gap-1.5">
-            <Bot className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+          <p className="text-xs font-bold text-teal-900 dark:text-teal-200 inline-flex items-center gap-1.5">
+            <Bot className="h-4 w-4 text-teal-700 dark:text-teal-400" />
             {compactTitle}
           </p>
-          <span className="rounded-md bg-indigo-600 px-2 py-0.5 text-[11px] font-bold text-white font-mono-num">
-            AI নম্বর: {report.suggestedScore}/{report.totalMarks}
+          <span className="rounded-md bg-teal-700 px-2 py-0.5 text-[11px] font-bold text-white font-mono-num">
+            চূড়ান্ত নম্বর: {report.suggestedScore}/{report.totalMarks}
           </span>
         </div>
 
@@ -1975,11 +2210,133 @@ export function ExamHallView({
           </section>
         )}
 
-        {/* Saved AI Grading Report on Student's own Result */}
+        {/* 8-Bot Automation Hub (Zero AI, Zero API Key) */}
+        {isAdmin && (
+          <section className="rounded-2xl border border-teal-200 dark:border-teal-900 bg-white dark:bg-slate-900 p-4 sm:p-5 space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-0.5">
+                <h2 className="text-sm font-bold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
+                  <Bot className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                  ৮-বট অটোমেশন হাব (AI ছাড়াই)
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  পর্যবেক্ষক · পাঠক · যাচাইকারী · সংগ্রাহক · রিসেক · যোগকারী · ঘোষক · পয়েন্ট ও মেনশন বট — সব অটো চলে!
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {isWritten && (
+                  <button
+                    type="button"
+                    onClick={() => setShowKeyEditor((v) => !v)}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold text-slate-800 dark:text-slate-100 hover:border-teal-600 cursor-pointer"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                    উত্তরমালা ({activeAnswerKey.length})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  disabled={batchRunning || meritList.length === 0}
+                  onClick={() => void handleRunBatchAutomation()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                >
+                  {batchRunning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+                  {batchRunning ? '৮-বট চলছে...' : 'সব খাতা অটো চেক'}
+                </button>
+                <button
+                  type="button"
+                  disabled={sendingMention || meritList.length === 0}
+                  onClick={() => void handleAnnounceBatchPoints()}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                >
+                  {sendingMention ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
+                  পয়েন্ট ও @মেনশন দাও
+                </button>
+              </div>
+            </div>
+
+            {showKeyEditor && isWritten && (
+              <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/40 dark:bg-amber-950/20 p-3.5 space-y-2.5">
+                <p className="text-xs font-bold text-amber-900 dark:text-amber-300">
+                  লিখিত পরীক্ষার উত্তরমালা (Answer Key)
+                </p>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                  প্রতি লাইনে একটি উত্তর লিখো: <span className="font-mono-num">1. ক</span> বা <span className="font-mono-num">২. ঢাকা | dhaka (2)</span> — ব্র্যাকেটে মান দিলে ওই প্রশ্নে সেই নম্বর ধরবে!
+                </p>
+                <textarea
+                  rows={4}
+                  value={editAnswerKeyText}
+                  onChange={(e) => setEditAnswerKeyText(e.target.value)}
+                  placeholder={'1. ক\n2. খ\n3. ঢাকা | dhaka (2)\n4. ৪২ (3)'}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-xs font-mono-num"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setShowKeyEditor(false)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                  >
+                    বন্ধ
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingKey}
+                    onClick={() => void handleSaveAnswerKey()}
+                    className="rounded-lg bg-teal-700 px-4 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50 cursor-pointer"
+                  >
+                    {savingKey ? 'সেভ হচ্ছে...' : 'উত্তরমালা সেভ করো'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {batchNotice && (
+              <p className="text-xs font-semibold text-teal-800 dark:text-teal-200 bg-teal-50 dark:bg-teal-950/40 border border-teal-200 dark:border-teal-800 rounded-lg px-3 py-2">
+                {batchNotice}
+              </p>
+            )}
+
+            {/* 8-Bot Pipeline Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(batchSteps.length === 8
+                ? batchSteps
+                : ([
+                    { id: 'observer', botNo: 1, name: 'পর্যবেক্ষক', role: 'দেখবে', status: 'ok', detail: 'খাতা ও হাজিরা' },
+                    { id: 'parser', botNo: 2, name: 'পাঠক', role: 'বুঝবে', status: 'ok', detail: 'উত্তর আলাদা' },
+                    { id: 'checker', botNo: 3, name: 'যাচাইকারী', role: 'যাচাই', status: 'ok', detail: 'মিল/অমিল' },
+                    { id: 'collector', botNo: 4, name: 'সংগ্রাহক', role: 'তথ্য', status: 'ok', detail: 'সব একত্র' },
+                    { id: 'rechecker', botNo: 5, name: 'রিসেক', role: 'রিসেক', status: 'ok', detail: 'ভুল/ফাঁকা চেক' },
+                    { id: 'calculator', botNo: 6, name: 'যোগকারী', role: 'যোগ', status: 'ok', detail: 'নম্বর ও গ্রেড' },
+                    { id: 'announcer', botNo: 7, name: 'ঘোষক', role: 'বলবে', status: 'ok', detail: 'চ্যাট আপডেট' },
+                    { id: 'points', botNo: 8, name: 'পয়েন্ট বট', role: '@মেনশন', status: 'ok', detail: 'র‍্যাংক + পয়েন্ট' },
+                  ] as AutomationBotStep[])
+              ).map((step) => (
+                <div
+                  key={step.id}
+                  className={`rounded-xl border px-2.5 py-2 space-y-0.5 ${
+                    batchSteps.length === 8
+                      ? step.status === 'ok'
+                        ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/20'
+                        : 'border-amber-200 dark:border-amber-900 bg-amber-50/50 dark:bg-amber-950/20'
+                      : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
+                  }`}
+                >
+                  <p className="text-[11px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                    #{step.botNo} {step.name}
+                  </p>
+                  <p className="text-[10px] font-semibold text-teal-700 dark:text-teal-400">{step.role}</p>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-1">{step.detail}</p>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Saved Automation Report on Student's own Result */}
         {(() => {
-          const myAiReport = parseAiReport(activeSubmission?.aiReportJson);
-          if (!myAiReport) return null;
-          return renderAiReportCard(myAiReport, 'AI খাতা যাচাই রিপোর্ট (কোনটা সঠিক ও কোনটা ভুল)');
+          const myAutoReport = parseAiReport(activeSubmission?.aiReportJson);
+          if (!myAutoReport) return null;
+          return renderAiReportCard(myAutoReport, 'অটোমেশন খাতা যাচাই রিপোর্ট (কোনটা সঠিক ও কোনটা ভুল)');
         })()}
 
         {/* My Submitted Photos / Answer Text */}
@@ -2109,8 +2466,11 @@ export function ExamHallView({
                                 setGradeScoreInput(String(sub.score));
                                 setGradeNoteInput(sub.teacherNote || '');
                                 setGradeError('');
-                                setAiGradeError('');
                                 setAiDraftReport(parseAiReport(sub.aiReportJson));
+                                setSingleBotSteps([]);
+                                setSingleBotWarnings([]);
+                                setSingleBotPoints(null);
+                                setSingleBotMentionText('');
                               }
                             }}
                             className="inline-flex items-center gap-1 rounded-lg border border-teal-600/50 bg-teal-50 dark:bg-teal-950/50 px-2.5 py-1 text-[11px] font-bold text-teal-800 dark:text-teal-300 hover:bg-teal-100 cursor-pointer"
@@ -2166,32 +2526,65 @@ export function ExamHallView({
                           <p className="text-xs text-slate-500">কোনো ছবি বা লিখিত মেসেজ যুক্ত করা হয়নি।</p>
                         )}
 
-                        {/* AI Auto-Grader Trigger & Live Report */}
+                        {/* 8-Bot Automation Trigger & Step-by-Step Result */}
                         <div className="space-y-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                              AI প্রশ্নপত্র ও খাতার ছবি পড়ে কোনটা সঠিক, কোনটা ভুল আর কত নম্বর হবে তা বের করে দেবে।
+                              AI ছাড়াই ৮টি বট একসাথে উত্তর পড়বে, যাচাই করবে, রিসেক করবে, ফাইনাল যোগ ও পয়েন্ট হিসাব করবে।
                             </p>
-                            <button
-                              type="button"
-                              disabled={aiGrading || (!hasAttachmentOrText && examQuestions.length === 0)}
-                              onClick={() => void handleRunAiGrader(sub)}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50 cursor-pointer"
-                            >
-                              {aiGrading ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <Sparkles className="h-3.5 w-3.5" />
-                              )}
-                              {aiGrading ? 'AI খাতা পড়ছে...' : 'AI দিয়ে খাতা যাচাই করো'}
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleRunSingleBotPipeline(sub)}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 cursor-pointer"
+                              >
+                                <Bot className="h-3.5 w-3.5" />
+                                ৮-বট অটো যাচাই চালাও
+                              </button>
+                              <button
+                                type="button"
+                                disabled={sendingMention}
+                                onClick={() => void handleMentionSingleStudentPoints(sub, singleBotMentionText || undefined)}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                              >
+                                <Send className="h-3 w-3" />
+                                @মেনশন + পয়েন্ট
+                              </button>
+                            </div>
                           </div>
 
-                          {aiGradeError && (
-                            <p className="text-xs font-semibold text-rose-600 dark:text-rose-400">{aiGradeError}</p>
+                          {singleBotSteps.length > 0 && (
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                              {singleBotSteps.map((step) => (
+                                <div
+                                  key={step.id}
+                                  className={`rounded-lg border px-2 py-1.5 text-[10px] ${
+                                    step.status === 'ok'
+                                      ? 'border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30'
+                                      : 'border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/30'
+                                  }`}
+                                >
+                                  <p className="font-bold text-slate-900 dark:text-slate-100 truncate">
+                                    #{step.botNo} {step.name}
+                                  </p>
+                                  <p className="text-slate-600 dark:text-slate-300 line-clamp-2">{step.detail}</p>
+                                </div>
+                              ))}
+                            </div>
                           )}
 
-                          {aiDraftReport && renderAiReportCard(aiDraftReport, 'AI খাতা যাচাইয়ের ফলাফল (সেভ করলে শিক্ষার্থীও দেখবে)')}
+                          {singleBotWarnings.length > 0 && (
+                            <div className="rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50/60 dark:bg-amber-950/30 px-3 py-2 space-y-0.5">
+                              {singleBotWarnings.map((w, wi) => (
+                                <p key={wi} className="text-[11px] text-amber-900 dark:text-amber-300">
+                                  • {w}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+
+                          {aiDraftReport &&
+                            renderAiReportCard(aiDraftReport, '৮-বট অটোমেশন রিপোর্ট (সেভ করলে শিক্ষার্থীও দেখবে)')}
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200 dark:border-slate-700">
@@ -2231,7 +2624,10 @@ export function ExamHallView({
                             onClick={() => {
                               setGradingSubId(null);
                               setAiDraftReport(null);
-                              setAiGradeError('');
+                              setSingleBotSteps([]);
+                              setSingleBotWarnings([]);
+                              setSingleBotPoints(null);
+                              setSingleBotMentionText('');
                             }}
                             className="rounded-lg border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-xs font-semibold cursor-pointer"
                           >
@@ -2628,17 +3024,35 @@ export function ExamHallView({
                   />
                 </div>
                 {newExamMode === 'written' && (
-                  <div className="space-y-1 sm:col-span-2">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">পূর্ণমান (১–১০০)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={100}
-                      value={newTotalMarks}
-                      onChange={(e) => setNewTotalMarks(Number(e.target.value))}
-                      className="w-full sm:w-40 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm font-mono-num"
-                    />
-                  </div>
+                  <>
+                    <div className="space-y-1 sm:col-span-2">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">পূর্ণমান (১–১০০)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        value={newTotalMarks}
+                        onChange={(e) => setNewTotalMarks(Number(e.target.value))}
+                        className="w-full sm:w-40 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-sm font-mono-num"
+                      />
+                    </div>
+                    <div className="space-y-1 sm:col-span-2">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 inline-flex items-center gap-1.5">
+                        <KeyRound className="h-3.5 w-3.5 text-teal-700 dark:text-teal-400" />
+                        অটোমেশনের জন্য উত্তরমালা / Answer Key (ঐচ্ছিক)
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={newAnswerKeyText}
+                        onChange={(e) => setNewAnswerKeyText(e.target.value)}
+                        placeholder={'প্রতি লাইনে ১টি উত্তর — যেমন:\n1. ক\n2. খ\n3. ঢাকা | dhaka (2)'}
+                        className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-base sm:text-xs font-mono-num"
+                      />
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        এটা দিলে ৮-বট অটোমেশন AI ছাড়াই শিক্ষার্থীদের লিখিত উত্তর মিলিয়ে নম্বর, রিসেক ও পয়েন্ট হিসাব করে ফেলবে!
+                      </p>
+                    </div>
+                  </>
                 )}
               </div>
 
