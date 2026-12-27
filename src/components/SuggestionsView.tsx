@@ -96,6 +96,9 @@ export function SuggestionsView() {
   const [replacePdfInput, setReplacePdfInput] = useState('');
   const [replacingPdf, setReplacingPdf] = useState(false);
   const [replacePdfError, setReplacePdfError] = useState('');
+  const [replaceUploadingFile, setReplaceUploadingFile] = useState(false);
+  const [replaceUploadPct, setReplaceUploadPct] = useState(0);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Create Modal
   const [showCreate, setShowCreate] = useState(false);
@@ -386,6 +389,43 @@ export function SuggestionsView() {
       setReplacePdfError('লিংকটি আপডেট করা যায়নি। আবার চেষ্টা করো।');
     } finally {
       setReplacingPdf(false);
+    }
+  }
+
+  async function handleReplacePdfFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file || !user || !selected) return;
+    if (selected.authorId !== user.uid && !isAdmin) return;
+    setReplaceUploadingFile(true);
+    setReplaceUploadPct(0);
+    setReplacePdfError('');
+    try {
+      const detected = detectFileKind(file);
+      const folder = detected === 'audio' ? 'audio' : detected === 'video' ? 'videos' : 'files';
+      const uploaded = await uploadStudyAsset(file, folder, setReplaceUploadPct);
+      await updateDoc(doc(db, 'suggestions', selected.id), {
+        pdfUrl: uploaded.url,
+        pdfName: uploaded.name,
+        updatedAt: serverTimestamp(),
+      });
+      setSuggestions((prev) =>
+        prev.map((s) =>
+          s.id === selected.id ? { ...s, pdfUrl: uploaded.url, pdfName: uploaded.name } : s
+        )
+      );
+      setSelected((prev) =>
+        prev ? { ...prev, pdfUrl: uploaded.url, pdfName: uploaded.name } : prev
+      );
+      setShowFallbackFrame(false);
+      setReplacePdfInput('');
+    } catch (err) {
+      setReplacePdfError(
+        err instanceof Error ? err.message : 'ফাইল আপলোড করা যায়নি। আবার চেষ্টা করো।'
+      );
+    } finally {
+      setReplaceUploadingFile(false);
+      setReplaceUploadPct(0);
+      if (replaceFileInputRef.current) replaceFileInputRef.current.value = '';
     }
   }
 
@@ -994,38 +1034,60 @@ export function SuggestionsView() {
                   {selectedIsLocalUpload ? (
                     <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 p-3.5 sm:p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200 leading-relaxed space-y-3">
                       <div className="space-y-1">
-                        <p className="font-bold">এই ফাইলটি আগের লোকাল সার্ভারে সেভ হয়েছিল — তাই Netlify-তে নেই</p>
+                        <p className="font-bold">এই পুরোনো ফাইলটি নতুন হোস্টিংয়ে এখনো আপলোড হয়নি</p>
                         <p className="text-xs leading-relaxed">
-                          PDF-টি <strong>Google Drive</strong>-এ আপলোড করো → Share → <strong>&ldquo;Anyone with the link&rdquo;</strong> দিয়ে লিংক কপি করো।
+                          এক ক্লিকেই নিচ থেকে ফোন থেকে সরাসরি PDF/ফাইলটি আপলোড করে দাও — এরপর সবাই যেকোনো ব্রাউজারে পড়তে ও ডাউনলোড করতে পারবে।
                         </p>
                       </div>
                       {(selected.authorId === user?.uid || isAdmin) && (
-                        <form onSubmit={handleReplacePdfLink} className="space-y-2 pt-2 border-t border-amber-200/80 dark:border-amber-800/60">
-                          <label className="block text-xs font-semibold">
-                            এখানেই নতুন Google Drive / PDF লিংক বসিয়ে ঠিক করো:
-                          </label>
-                          <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="space-y-3 pt-2 border-t border-amber-200/80 dark:border-amber-800/60">
+                          <div className="flex flex-wrap items-center gap-2">
                             <input
-                              type="url"
-                              required
-                              value={replacePdfInput}
-                              onChange={(e) => setReplacePdfInput(e.target.value)}
-                              placeholder="https://drive.google.com/file/d/.../view"
-                              className="flex-1 min-w-0 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
+                              ref={replaceFileInputRef}
+                              type="file"
+                              accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.csv,.epub,.zip,.mp3,.m4a,.wav,.ogg,application/pdf,audio/*"
+                              onChange={handleReplacePdfFileUpload}
+                              className="hidden"
                             />
                             <button
-                              type="submit"
-                              disabled={replacingPdf}
+                              type="button"
+                              disabled={replaceUploadingFile || replacingPdf}
+                              onClick={() => replaceFileInputRef.current?.click()}
                               className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60 whitespace-nowrap cursor-pointer"
                             >
-                              <Check className="h-3.5 w-3.5" />
-                              {replacingPdf ? 'সেভ হচ্ছে...' : 'লিংক আপডেট করো'}
+                              <Upload className="h-3.5 w-3.5" />
+                              {replaceUploadingFile
+                                ? `আপলোড হচ্ছে... ${replaceUploadPct}%`
+                                : 'ফোন থেকে PDF / ফাইল আপলোড করো'}
                             </button>
                           </div>
+                          <form onSubmit={handleReplacePdfLink} className="space-y-1.5">
+                            <label className="block text-[11px] font-medium opacity-90">
+                              অথবা চাইলে Google Drive / https:// লিংক বসাও:
+                            </label>
+                            <div className="flex flex-col sm:flex-row gap-2">
+                              <input
+                                type="url"
+                                required
+                                value={replacePdfInput}
+                                onChange={(e) => setReplacePdfInput(e.target.value)}
+                                placeholder="https://drive.google.com/file/d/.../view"
+                                className="flex-1 min-w-0 rounded-lg border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 px-3 py-2 text-base sm:text-xs text-slate-900 dark:text-slate-100 focus:border-teal-600 focus:outline-none"
+                              />
+                              <button
+                                type="submit"
+                                disabled={replacingPdf || replaceUploadingFile}
+                                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-teal-700 bg-white dark:bg-slate-900 px-4 py-2 text-xs font-semibold text-teal-800 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/60 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                {replacingPdf ? 'সেভ হচ্ছে...' : 'লিংক সেভ করো'}
+                              </button>
+                            </div>
+                          </form>
                           {replacePdfError && (
                             <p className="text-xs font-medium text-rose-700 dark:text-rose-400">{replacePdfError}</p>
                           )}
-                        </form>
+                        </div>
                       )}
                     </div>
                   ) : selectedIsAudio ? (
@@ -1373,7 +1435,7 @@ export function SuggestionsView() {
                       </p>
                     ) : (
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        টিপস: Google Drive-এ আপলোড → Share → &ldquo;Anyone with the link&rdquo; দিয়ে লিংক পেস্ট করো।
+                        সরাসরি &ldquo;ফোন থেকে&rdquo; বাটনে ট্যাপ করে যেকোনো PDF/ফাইল (২০ MB পর্যন্ত) আপলোড করো — অথবা Google Drive লিংক পেস্ট করো।
                       </p>
                     )}
                   </div>

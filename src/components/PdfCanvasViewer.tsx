@@ -278,9 +278,9 @@ export function PdfCanvasViewer({
   if (status === 'unavailable') {
     return (
       <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 p-4 text-xs sm:text-sm text-amber-900 dark:text-amber-200 leading-relaxed space-y-1">
-        <p className="font-bold">এই PDF ফাইলটি এই হোস্টিংয়ে পাওয়া যায়নি</p>
+        <p className="font-bold">এই পুরোনো PDF ফাইলটি এই হোস্টিংয়ে পাওয়া যায়নি</p>
         <p>
-          আগের ফাইলটি লোকাল সার্ভারে সেভ হয়েছিল। Netlify বা অন্য স্ট্যাটিক হোস্টিংয়ে সবাই যেন সব ব্রাউজারে সহজে পড়তে পারে, সেজন্য PDF-টি <strong>Google Drive-এ আপলোড করে লিংক দিয়ে</strong> অথবা Firebase Storage চালু করে আবার যোগ করো।
+          আগের ফাইলটি লোকাল সার্ভারে সেভ হয়েছিল। এখন সরাসরি ফোন থেকেই আবার আপলোড করে দাও — এরপর সবাই যেকোনো ব্রাউজারে পড়তে ও ডাউনলোড করতে পারবে।
         </p>
       </div>
     );

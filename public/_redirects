@@ -1,3 +1,1 @@
-/api/files/* /.netlify/functions/files/:splat 200
-/api/files /.netlify/functions/files 200
 /* /index.html 200

@@ -919,7 +919,7 @@ export function AdminPanelView() {
                   </div>
                   {pdfUrl && isLocalServerUploadUrl(pdfUrl) ? (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] font-medium text-amber-900 dark:text-amber-200">
-                      <span>এই পুরোনো ফাইলটি লোকাল সার্ভারে ছিল—Netlify-তে চলবে না। Google Drive লিংক দিয়ে রিপ্লেস করো।</span>
+                      <span>এই পুরোনো ফাইলটি আগের লোকাল সার্ভারে ছিল — &ldquo;ফোন থেকে যেকোনো ফাইল&rdquo; দিয়ে আবার আপলোড করো।</span>
                       <button
                         type="button"
                         onClick={() => {
@@ -949,7 +949,7 @@ export function AdminPanelView() {
                     </p>
                   ) : (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Netlify-তে স্থায়ীভাবে চালাতে: PDF/ফাইলটি Google Drive-এ আপলোড → Share → &ldquo;Anyone with the link&rdquo; দিয়ে লিংক পেস্ট করো।
+                      সরাসরি &ldquo;ফোন থেকে যেকোনো ফাইল&rdquo; বাটনে ট্যাপ করে PDF, ছবি, অডিও, DOC বা ZIP (২০ MB পর্যন্ত) আপলোড করো — অথবা চাইলে Google Drive লিংক দাও।
                     </p>
                   )}
                 </div>
