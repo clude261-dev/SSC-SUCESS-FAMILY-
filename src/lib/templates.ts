@@ -521,4 +521,15 @@ export const STARTER_PACK_NOTES: Array<{
 - **ROM:** Read Only Memory
 - **RAM:** Random Access Memory`,
   },
+  {
+    title: 'পড়াশোনায় মনোযোগ ও অতিরিক্ত স্টাডি গাইড',
+    subject: 'অতিরিক্ত (Additional)',
+    studentClass: 'All Classes',
+    category: 'Short Note',
+    chapter: 'স্টাডি টিপস ও গাইড',
+    content: `## মূল পয়েন্টসমূহ
+- **লক্ষ্য ঠিক করো:** প্রতিদিন কোন অধ্যায়টি শেষ করবে আগে লিখে রাখো।
+- **পোমোডোরো কৌশল:** ২৫ মিনিট মনোযোগ দিয়ে পড়ো, তারপর ৫ মিনিট বিরতি নাও।
+- **ফোন দূরে রাখো:** পড়ার সময় নোটিফিকেশন বন্ধ রাখো।`,
+  },
 ];

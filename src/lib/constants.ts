@@ -104,6 +104,7 @@ export const SUBJECTS = [
   'শারীরিক শিক্ষা ও স্বাস্থ্য',
   'ক্যারিয়ার শিক্ষা (Career)',
   'চারু ও কারুকলা (Arts)',
+  'অতিরিক্ত (Additional)',
 ];
 
 export const DEFAULT_SUBJECT = 'গণিত (General Math)';
