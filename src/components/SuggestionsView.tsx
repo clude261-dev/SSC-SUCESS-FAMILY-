@@ -1163,7 +1163,6 @@ export function SuggestionsView() {
                             <input
                               ref={replaceFileInputRef}
                               type="file"
-                              accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.md,.csv,.epub,.zip,.mp3,.m4a,.wav,.ogg,application/pdf,audio/*"
                               onChange={handleReplacePdfFileUpload}
                               className="hidden"
                             />

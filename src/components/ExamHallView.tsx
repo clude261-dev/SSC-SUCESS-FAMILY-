@@ -1498,7 +1498,7 @@ export function ExamHallView({
         <input
           ref={answerFileRef}
           type="file"
-          accept="image/*,application/pdf,.doc,.docx,.txt"
+          accept="image/*,application/pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.ods,.odp,.rtf,.txt,.md,.csv,.epub,.zip,.rar,.7z,audio/*"
           multiple
           onChange={(e) => void handleUploadAnswerFiles(e.target.files)}
           className="hidden"
@@ -3074,7 +3074,7 @@ export function ExamHallView({
                 <input
                   ref={paperFileRef}
                   type="file"
-                  accept="image/*,application/pdf,.doc,.docx,.txt"
+                  accept="image/*,application/pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.odt,.ods,.odp,.rtf,.txt,.md,.csv,.epub,.zip,.rar,.7z,audio/*"
                   onChange={(e) => void handleUploadQuestionPaper(e.target.files)}
                   className="hidden"
                 />
