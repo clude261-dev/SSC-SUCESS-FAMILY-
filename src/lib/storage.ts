@@ -90,15 +90,15 @@ function getMaxBytesForFolder(folder: UploadFolder): { max: number; labelBn: str
   const usingCloudinary = isCloudinaryConfigured();
   switch (folder) {
     case 'photos':
-      return { max: 10 * 1024 * 1024, labelBn: '১০ MB' };
+      return { max: usingCloudinary ? 10 * 1024 * 1024 : 15 * 1024 * 1024, labelBn: usingCloudinary ? '১০ MB' : '১৫ MB' };
     case 'videos':
-      return { max: usingCloudinary ? 35 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '৩৫ MB' : '২০ MB' };
+      return { max: usingCloudinary ? 35 * 1024 * 1024 : 100 * 1024 * 1024, labelBn: usingCloudinary ? '৩৫ MB' : '১০০ MB' };
     case 'audio':
-      return { max: usingCloudinary ? 15 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '১৫ MB' : '২০ MB' };
+      return { max: usingCloudinary ? 15 * 1024 * 1024 : 100 * 1024 * 1024, labelBn: usingCloudinary ? '১৫ MB' : '১০০ MB' };
     case 'pdfs':
-      return { max: usingCloudinary ? 10 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '১০ MB' : '২০ MB' };
+      return { max: usingCloudinary ? 10 * 1024 * 1024 : 100 * 1024 * 1024, labelBn: usingCloudinary ? '১০ MB' : '১০০ MB' };
     default:
-      return { max: usingCloudinary ? 10 * 1024 * 1024 : 20 * 1024 * 1024, labelBn: usingCloudinary ? '১০ MB' : '২০ MB' };
+      return { max: usingCloudinary ? 10 * 1024 * 1024 : 100 * 1024 * 1024, labelBn: usingCloudinary ? '১০ MB' : '১০০ MB' };
   }
 }
 
@@ -286,7 +286,7 @@ async function uploadViaBuiltinStorage(
     };
   }
 
-  // Automatic chunked upload for larger files (3 MB – 20 MB)
+  // Automatic chunked upload for larger files (3 MB – 100 MB)
   const totalChunks = Math.ceil(file.size / CHUNK_BYTES);
   const initResp = await fetch('/api/files/init', {
     method: 'POST',
@@ -316,27 +316,49 @@ async function uploadViaBuiltinStorage(
     const start = i * CHUNK_BYTES;
     const end = Math.min(file.size, start + CHUNK_BYTES);
     const slice = file.slice(start, end);
-    const chunkRes = await sendBinaryXhr(
-      `/api/files/chunk?id=${encodeURIComponent(uploadId)}&index=${i}`,
-      slice,
-      {
-        Authorization: `Bearer ${idToken}`,
-        'Content-Type': 'application/octet-stream',
-      },
-      (loaded) => {
-        if (onProgress) {
-          onProgress(Math.min(96, Math.round(((start + loaded) / file.size) * 100)));
+    let lastChunkError = '';
+    let chunkOk = false;
+
+    for (let attempt = 0; attempt < 3 && !chunkOk; attempt++) {
+      try {
+        const chunkRes = await sendBinaryXhr(
+          `/api/files/chunk?id=${encodeURIComponent(uploadId)}&index=${i}`,
+          slice,
+          {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'application/octet-stream',
+          },
+          (loaded) => {
+            if (onProgress) {
+              onProgress(Math.min(96, Math.round(((start + loaded) / file.size) * 100)));
+            }
+          }
+        );
+        let chunkData: { ok?: boolean; error?: string } = {};
+        try {
+          chunkData = JSON.parse(chunkRes.responseText) as typeof chunkData;
+        } catch {
+          lastChunkError = 'ফাইলের একটি অংশ আপলোড হতে সমস্যা হয়েছে। আবার চেষ্টা করো।';
+          continue;
         }
+        if (chunkRes.status >= 200 && chunkRes.status < 300 && chunkData.ok) {
+          chunkOk = true;
+          break;
+        }
+        lastChunkError = chunkData.error || 'ফাইলের একটি অংশ আপলোড করা যায়নি।';
+        if (chunkRes.status === 400 || chunkRes.status === 401 || chunkRes.status === 403 || chunkRes.status === 413) {
+          break;
+        }
+      } catch (err) {
+        lastChunkError = err instanceof Error ? err.message : 'ইন্টারনেট সংযোগে সমস্যা হয়েছে।';
       }
-    );
-    let chunkData: { ok?: boolean; error?: string } = {};
-    try {
-      chunkData = JSON.parse(chunkRes.responseText) as typeof chunkData;
-    } catch {
-      throw new Error('ফাইলের একটি অংশ আপলোড হতে সমস্যা হয়েছে। আবার চেষ্টা করো।');
+      if (!chunkOk && attempt < 2) {
+        await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+      }
     }
-    if (chunkRes.status < 200 || chunkRes.status >= 300 || !chunkData.ok) {
-      throw new Error(chunkData.error || 'ফাইলের একটি অংশ আপলোড করা যায়নি।');
+
+    if (!chunkOk) {
+      throw new Error(lastChunkError || 'ফাইলের একটি অংশ আপলোড করা যায়নি।');
     }
   }
 
@@ -515,6 +537,105 @@ export function toDriveDownloadUrl(raw?: string): string | null {
   return `https://drive.google.com/uc?export=download&id=${fileId}`;
 }
 
+const BUILTIN_FILE_UUID_RX = /\/api\/files\/([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})(?:[/?#]|$)/i;
+
+export function extractBuiltinFileId(raw?: string): string | null {
+  if (!raw) return null;
+  const m = raw.trim().match(BUILTIN_FILE_UUID_RX);
+  return m?.[1] || null;
+}
+
+export function isBuiltinFileUrl(raw?: string): boolean {
+  return Boolean(extractBuiltinFileId(raw));
+}
+
+export function getDownloadAttr(raw?: string, fileName?: string): string | true | undefined {
+  if (!raw) return undefined;
+  // Drive & built-in /api/files/ links handle download headers (or >18 MB chunked downloader page) server-side
+  if (isGoogleDriveUrl(raw) || isBuiltinFileUrl(raw)) return undefined;
+  return fileName || true;
+}
+
+export async function fetchBuiltinFileBytes(
+  rawUrl: string,
+  onProgress?: (pct: number) => void,
+  signal?: AbortSignal
+): Promise<Uint8Array | null> {
+  const id = extractBuiltinFileId(rawUrl);
+  if (!id) return null;
+
+  let baseOrigin = '';
+  try {
+    const parsed = new URL(rawUrl, typeof window !== 'undefined' ? window.location.origin : 'https://localhost');
+    if (typeof window !== 'undefined' && parsed.origin !== window.location.origin) {
+      baseOrigin = parsed.origin;
+    }
+  } catch {
+    baseOrigin = '';
+  }
+
+  const infoResp = await fetch(`${baseOrigin}/api/files/${id}/info`, { signal });
+  if (!infoResp.ok) return null;
+  const info = (await infoResp.json()) as {
+    size?: number;
+    totalChunks?: number;
+    streamable?: boolean;
+  };
+  const totalSize = Number(info.size || 0);
+  const totalChunks = Number(info.totalChunks || 0);
+
+  if (info.streamable !== false || totalChunks <= 0) {
+    const resp = await fetch(rawUrl, { signal });
+    if (!resp.ok) return null;
+    const buf = await resp.arrayBuffer();
+    if (onProgress) onProgress(100);
+    return new Uint8Array(buf);
+  }
+
+  // Parallel chunk fetch (3 at a time) for files > 18 MB (bypasses Netlify's 20 MB response limit)
+  const parts: Uint8Array[] = new Array(totalChunks);
+  let loadedBytes = 0;
+  let nextIdx = 0;
+  const workers = Math.min(3, totalChunks);
+
+  await Promise.all(
+    Array.from({ length: workers }, async () => {
+      while (nextIdx < totalChunks) {
+        const i = nextIdx++;
+        let chunkBuf: ArrayBuffer | null = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const cResp = await fetch(`${baseOrigin}/api/files/${id}/part/${i}`, { signal });
+            if (!cResp.ok) throw new Error(`HTTP ${cResp.status}`);
+            chunkBuf = await cResp.arrayBuffer();
+            break;
+          } catch (err) {
+            if (signal?.aborted) throw err;
+            if (attempt === 2) throw err;
+            await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+          }
+        }
+        if (!chunkBuf) throw new Error(`Missing chunk ${i}`);
+        parts[i] = new Uint8Array(chunkBuf);
+        loadedBytes += chunkBuf.byteLength;
+        if (onProgress && totalSize > 0) {
+          onProgress(Math.min(99, Math.round((loadedBytes / totalSize) * 100)));
+        }
+      }
+    })
+  );
+
+  const exactSize = parts.reduce((sum, p) => sum + p.byteLength, 0);
+  const combined = new Uint8Array(exactSize);
+  let offset = 0;
+  for (const p of parts) {
+    combined.set(p, offset);
+    offset += p.byteLength;
+  }
+  if (onProgress) onProgress(100);
+  return combined;
+}
+
 export function toDownloadUrl(raw?: string): string {
   if (!raw) return '';
   const trimmed = raw.trim();
@@ -540,6 +661,10 @@ export function toPdfViewerUrl(raw?: string): string | null {
   }
   const trimmed = raw.trim();
   const decoded = decodeStoragePath(trimmed);
+  // Built-in /api/files/ PDFs use native streaming (<=18 MB) or our chunked assembler viewer (>18 MB)
+  if (isBuiltinFileUrl(trimmed) && /\.pdf$/i.test(decoded)) {
+    return trimmed;
+  }
   // Use Google Docs PDF Viewer for public HTTPS PDFs (including Firebase Storage URLs) as reliable fallback
   if (/^https?:\/\//i.test(trimmed) && /\.pdf$/i.test(decoded)) {
     return `https://docs.google.com/gview?embedded=true&url=${encodeURIComponent(trimmed)}`;

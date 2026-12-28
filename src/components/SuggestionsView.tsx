@@ -51,6 +51,7 @@ import {
 } from '../lib/constants';
 import {
   detectFileKind,
+  getDownloadAttr,
   getFileExtLabel,
   isAudioUrl,
   isDirectVideoUrl,
@@ -1139,7 +1140,7 @@ export function SuggestionsView() {
                           href={selectedDownloadUrl}
                           target="_blank"
                           rel="noreferrer"
-                          download={selectedIsDrive ? undefined : selected.pdfName || true}
+                          download={getDownloadAttr(selected.pdfUrl, selected.pdfName)}
                           className="flex-1 sm:flex-none justify-center inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600 whitespace-nowrap"
                         >
                           <Download className="h-3.5 w-3.5" />
@@ -1607,7 +1608,7 @@ export function SuggestionsView() {
                       </p>
                     ) : (
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        সরাসরি &ldquo;ফোন থেকে&rdquo; বাটনে ট্যাপ করে যেকোনো PDF/ফাইল (২০ MB পর্যন্ত) আপলোড করো — অথবা Google Drive লিংক পেস্ট করো।
+                        সরাসরি &ldquo;ফোন থেকে&rdquo; বাটনে ট্যাপ করে যেকোনো PDF/ফাইল (১০০ MB পর্যন্ত) আপলোড করো — আর আরও বড় বই/ভিডিও হলে Google Drive লিংক পেস্ট করো।
                       </p>
                     )}
                   </div>

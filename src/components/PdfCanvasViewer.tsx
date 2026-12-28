@@ -10,7 +10,12 @@ import {
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { toDownloadUrl } from '../lib/storage';
+import {
+  fetchBuiltinFileBytes,
+  getDownloadAttr,
+  isBuiltinFileUrl,
+  toDownloadUrl,
+} from '../lib/storage';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -162,6 +167,7 @@ export function PdfCanvasViewer({
   const [numPages, setNumPages] = useState(0);
   const [visiblePages, setVisiblePages] = useState(INITIAL_MAX_PAGES);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable' | 'error'>('loading');
+  const [loadPct, setLoadPct] = useState<number>(0);
   const [errorDetail, setErrorDetail] = useState('');
   const [zoom, setZoom] = useState(1);
   const [containerWidth, setContainerWidth] = useState(600);
@@ -194,6 +200,7 @@ export function PdfCanvasViewer({
     let loadingTask: pdfjsLib.PDFDocumentLoadingTask | null = null;
 
     setStatus('loading');
+    setLoadPct(0);
     setErrorDetail('');
     setPdfDoc(null);
     setNumPages(0);
@@ -202,27 +209,44 @@ export function PdfCanvasViewer({
 
     async function loadPdf() {
       try {
-        const res = await fetch(url, {
-          signal: controller.signal,
-          credentials: isLocalUpload ? 'same-origin' : 'omit',
-        });
-
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (!res.ok || ct.includes('text/html')) {
+        let bytes: Uint8Array | null = null;
+        if (isBuiltinFileUrl(url)) {
+          bytes = await fetchBuiltinFileBytes(
+            url,
+            (pct) => {
+              if (!cancelled) setLoadPct(pct);
+            },
+            controller.signal
+          );
           if (cancelled) return;
-          if (isLocalUpload) {
-            setStatus('unavailable');
-          } else {
+          if (!bytes || bytes.length === 0) {
             setStatus('error');
             setErrorDetail('ফাইলটি সরাসরি লোড করা যায়নি। নিচের বাটন থেকে খুলে দেখো।');
+            return;
           }
-          return;
+        } else {
+          const res = await fetch(url, {
+            signal: controller.signal,
+            credentials: isLocalUpload ? 'same-origin' : 'omit',
+          });
+
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (!res.ok || ct.includes('text/html')) {
+            if (cancelled) return;
+            if (isLocalUpload) {
+              setStatus('unavailable');
+            } else {
+              setStatus('error');
+              setErrorDetail('ফাইলটি সরাসরি লোড করা যায়নি। নিচের বাটন থেকে খুলে দেখো।');
+            }
+            return;
+          }
+
+          const buffer = await res.arrayBuffer();
+          if (cancelled) return;
+          bytes = new Uint8Array(buffer);
         }
 
-        const buffer = await res.arrayBuffer();
-        if (cancelled) return;
-
-        const bytes = new Uint8Array(buffer);
         // Quick PDF signature check in first 1024 bytes (avoids crashing on SPA HTML/error bodies)
         const probeLen = Math.min(bytes.length, 1024);
         let headerText = '';
@@ -316,7 +340,7 @@ export function PdfCanvasViewer({
             href={toDownloadUrl(url)}
             target="_blank"
             rel="noreferrer"
-            download={fileName || true}
+            download={getDownloadAttr(url, fileName)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-teal-600"
           >
             <Download className="h-3.5 w-3.5" />
@@ -336,7 +360,9 @@ export function PdfCanvasViewer({
       <div className="flex items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/90 px-2.5 sm:px-3 py-2 text-xs">
         <span className="font-semibold text-slate-700 dark:text-slate-200 min-w-0 flex-1 truncate">
           {status === 'loading'
-            ? 'PDF লোড হচ্ছে...'
+            ? loadPct > 0
+              ? `PDF লোড হচ্ছে... ${loadPct}%`
+              : 'PDF লোড হচ্ছে...'
             : `মোট ${numPages} পৃষ্ঠা${title ? ` · ${title}` : ''}`}
         </span>
         <div className="flex items-center gap-1 shrink-0">
@@ -385,7 +411,11 @@ export function PdfCanvasViewer({
         {status === 'loading' && (
           <div className="flex flex-col items-center justify-center py-16 gap-2 text-slate-500 dark:text-slate-400">
             <Loader2 className="h-6 w-6 animate-spin text-teal-700 dark:text-teal-400" />
-            <p className="text-xs font-medium">সব ব্রাউজারে পড়ার জন্য PDF প্রস্তুত হচ্ছে...</p>
+            <p className="text-xs font-medium">
+              {loadPct > 0
+                ? `বড় PDF অংশে অংশে লোড হচ্ছে... ${loadPct}%`
+                : 'সব ব্রাউজারে পড়ার জন্য PDF প্রস্তুত হচ্ছে...'}
+            </p>
           </div>
         )}
 

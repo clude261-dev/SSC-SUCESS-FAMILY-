@@ -4,10 +4,12 @@ import type { Config } from '@netlify/functions';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 const STORE_NAME = 'ssc-study-files';
-const MAX_TOTAL_BYTES = 20 * 1024 * 1024; // 20 MB (matches Netlify streaming response limit)
+const MAX_TOTAL_BYTES = 100 * 1024 * 1024; // 100 MB via chunked upload & chunked browser assembly
+const MAX_STREAM_BYTES = 18 * 1024 * 1024; // 18 MB safe ceiling under Netlify's 20 MB streaming response limit
 const MAX_SINGLE_BYTES = 3.5 * 1024 * 1024; // 3.5 MB safe single-request limit
 const MAX_CHUNK_BYTES = 3.5 * 1024 * 1024; // 3.5 MB safe chunk limit
-const MAX_CHUNKS = 12;
+const MAX_CHUNKS = 45; // 45 x 2.5 MB = 112.5 MB headroom
+const DEFAULT_CHUNK_BYTES = 2.5 * 1024 * 1024;
 
 const UUID_RX = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 
@@ -131,6 +133,7 @@ interface FileMeta {
   mimeType: string;
   size: number;
   totalChunks: number; // 0 means single blob at `${id}.data`
+  chunkSize?: number;
   ownerUid: string;
   createdAt: number;
 }
@@ -143,8 +146,220 @@ interface InitSession {
   mimeType: string;
   size: number;
   totalChunks: number;
+  chunkSize?: number;
   ownerUid: string;
   createdAt: number;
+}
+
+function escapeHtmlText(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function safeJsonForScript(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026')
+    .replace(/\u2028/g, '\\u2028')
+    .replace(/\u2029/g, '\\u2029');
+}
+
+function buildLargeFileAssemblerHtml(meta: FileMeta, forceDownload: boolean): string {
+  const safeTitle = escapeHtmlText(meta.originalName || meta.safeName);
+  const sizeMb = (meta.size / (1024 * 1024)).toFixed(1);
+  const config = {
+    id: meta.id,
+    name: meta.originalName || meta.safeName,
+    safeName: meta.safeName,
+    ext: meta.ext,
+    mimeType: meta.mimeType || MIME_BY_EXT[meta.ext] || 'application/octet-stream',
+    size: meta.size,
+    totalChunks: meta.totalChunks,
+    forceDownload,
+    inlineSafe: INLINE_SAFE_EXTENSIONS.has(meta.ext),
+  };
+
+  return `<!doctype html>
+<html lang="bn">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>${safeTitle} — SSC Success Point Family</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,sans-serif;background:#0f172a;color:#f1f5f9;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px}
+  .card{width:100%;max-width:520px;background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px;box-shadow:0 20px 50px rgba(0,0,0,.35)}
+  .badge{display:inline-block;background:#0f766e;color:#fff;font-size:11px;font-weight:700;padding:4px 10px;border-radius:8px;text-transform:uppercase;letter-spacing:.04em}
+  h1{font-size:18px;line-height:1.4;margin:12px 0 6px;word-break:break-word}
+  .meta{font-size:13px;color:#94a3b8;margin:0 0 18px}
+  .bar-bg{width:100%;height:12px;background:#0f172a;border-radius:999px;overflow:hidden;border:1px solid #334155}
+  .bar{height:100%;width:0%;background:linear-gradient(90deg,#14b8a6,#0d9488);transition:width .2s ease}
+  .status{margin:12px 0 0;font-size:13px;color:#cbd5e1;display:flex;justify-content:space-between;gap:12px}
+  .actions{margin-top:18px;display:flex;flex-wrap:wrap;gap:10px}
+  button,a.btn{appearance:none;border:0;border-radius:10px;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+  .primary{background:#0f766e;color:#fff}
+  .primary:hover{background:#0d9488}
+  .secondary{background:#334155;color:#f1f5f9}
+  .secondary:hover{background:#475569}
+  .err{color:#fca5a5}
+  .viewer{display:none;width:100%;height:calc(100vh - 76px);border:0;border-radius:10px;background:#fff;margin-top:12px}
+  .media-box{display:none;margin-top:14px;width:100%;max-height:72vh;border-radius:10px;background:#000}
+  body.preview-mode{justify-content:flex-start;padding:10px}
+  body.preview-mode .card{max-width:1100px;padding:14px 16px}
+  .top-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="top-row">
+    <div>
+      <span class="badge">${escapeHtmlText(meta.ext.replace('.', '').toUpperCase() || 'FILE')} · ${sizeMb} MB</span>
+      <h1 id="fname">${safeTitle}</h1>
+      <p class="meta" id="fmeta">বড় ফাইল হওয়ায় অংশে অংশে প্রস্তুত করা হচ্ছে...</p>
+    </div>
+    <div class="actions" id="topActions" style="margin-top:0;display:none">
+      <a class="btn primary" id="dlBtnTop" download="${escapeHtmlText(meta.originalName || meta.safeName)}">ডাউনলোড করো</a>
+    </div>
+  </div>
+  <div id="progressWrap">
+    <div class="bar-bg"><div class="bar" id="bar"></div></div>
+    <div class="status"><span id="statusText">ফাইল লোড শুরু হচ্ছে...</span><span id="pct">0%</span></div>
+  </div>
+  <div class="actions" id="mainActions" style="display:none">
+    <a class="btn primary" id="dlBtn" download="${escapeHtmlText(meta.originalName || meta.safeName)}">ফোন/পিসিতে ডাউনলোড করো</a>
+    <button class="secondary" id="openBtn" type="button" style="display:none">নতুন ট্যাবে খোলো</button>
+    <button class="secondary" id="retryBtn" type="button" style="display:none">আবার চেষ্টা করো</button>
+  </div>
+  <iframe id="pdfFrame" class="viewer" title="${safeTitle}"></iframe>
+  <img id="imgView" class="media-box" style="object-fit:contain" alt="${safeTitle}" />
+  <video id="vidView" class="media-box" controls playsinline></video>
+  <audio id="audView" controls style="display:none;width:100%;margin-top:14px"></audio>
+</div>
+<script>
+(function(){
+  const cfg = ${safeJsonForScript(config)};
+  const bar = document.getElementById('bar');
+  const pctEl = document.getElementById('pct');
+  const statusEl = document.getElementById('statusText');
+  const fmeta = document.getElementById('fmeta');
+  const mainActions = document.getElementById('mainActions');
+  const topActions = document.getElementById('topActions');
+  const dlBtn = document.getElementById('dlBtn');
+  const dlBtnTop = document.getElementById('dlBtnTop');
+  const openBtn = document.getElementById('openBtn');
+  const retryBtn = document.getElementById('retryBtn');
+  const progressWrap = document.getElementById('progressWrap');
+  let blobUrl = '';
+
+  function setProgress(doneBytes, text){
+    const ratio = cfg.size > 0 ? Math.min(100, Math.round((doneBytes / cfg.size) * 100)) : 0;
+    bar.style.width = ratio + '%';
+    pctEl.textContent = ratio + '%';
+    if (text) statusEl.textContent = text;
+  }
+
+  async function fetchChunk(i){
+    const url = '/api/files/' + encodeURIComponent(cfg.id) + '/part/' + i;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return await res.arrayBuffer();
+      } catch (e) {
+        if (attempt === 2) throw e;
+        await new Promise(r => setTimeout(r, 450 * (attempt + 1)));
+      }
+    }
+  }
+
+  async function run(){
+    retryBtn.style.display = 'none';
+    statusEl.classList.remove('err');
+    mainActions.style.display = 'none';
+    setProgress(0, 'অংশগুলো ডাউনলোড হচ্ছে...');
+    try {
+      const total = cfg.totalChunks;
+      const parts = new Array(total);
+      let loadedBytes = 0;
+      let nextIdx = 0;
+      const workers = Math.min(3, total);
+      await Promise.all(Array.from({length: workers}, async () => {
+        while (nextIdx < total) {
+          const i = nextIdx++;
+          const buf = await fetchChunk(i);
+          parts[i] = buf;
+          loadedBytes += buf.byteLength;
+          setProgress(loadedBytes, 'লোড হচ্ছে (' + (Math.min(cfg.totalChunks, parts.filter(Boolean).length)) + '/' + total + ')...');
+        }
+      }));
+      setProgress(cfg.size, 'ফাইল একসাথে জোড়া লাগানো হচ্ছে...');
+      const blob = new Blob(parts, { type: cfg.mimeType });
+      blobUrl = URL.createObjectURL(blob);
+      dlBtn.href = blobUrl;
+      dlBtn.download = cfg.name;
+      dlBtnTop.href = blobUrl;
+      dlBtnTop.download = cfg.name;
+
+      setProgress(cfg.size, 'সম্পন্ন হয়েছে ✓');
+      mainActions.style.display = 'flex';
+      fmeta.textContent = 'ফাইল সম্পূর্ণ প্রস্তুত!';
+
+      if (cfg.forceDownload) {
+        dlBtn.click();
+        statusEl.textContent = 'ডাউনলোড শুরু হয়েছে ✓ (শুরু না হলে নিচের বাটনে ট্যাপ করো)';
+        return;
+      }
+
+      if (cfg.inlineSafe) {
+        progressWrap.style.display = 'none';
+        if (cfg.ext === '.pdf') {
+          document.body.classList.add('preview-mode');
+          mainActions.style.display = 'none';
+          topActions.style.display = 'flex';
+          const frame = document.getElementById('pdfFrame');
+          frame.src = blobUrl;
+          frame.style.display = 'block';
+        } else if (cfg.mimeType.startsWith('image/')) {
+          document.body.classList.add('preview-mode');
+          mainActions.style.display = 'none';
+          topActions.style.display = 'flex';
+          const img = document.getElementById('imgView');
+          img.src = blobUrl;
+          img.style.display = 'block';
+        } else if (cfg.mimeType.startsWith('video/')) {
+          document.body.classList.add('preview-mode');
+          mainActions.style.display = 'none';
+          topActions.style.display = 'flex';
+          const vid = document.getElementById('vidView');
+          vid.src = blobUrl;
+          vid.style.display = 'block';
+        } else if (cfg.mimeType.startsWith('audio/')) {
+          const aud = document.getElementById('audView');
+          aud.src = blobUrl;
+          aud.style.display = 'block';
+        } else {
+          openBtn.style.display = 'inline-flex';
+          openBtn.onclick = () => { location.href = blobUrl; };
+        }
+      }
+    } catch (e) {
+      statusEl.textContent = 'ফাইল লোড করতে সমস্যা হয়েছে। ইন্টারনেট চেক করে আবার চেষ্টা করো।';
+      statusEl.classList.add('err');
+      mainActions.style.display = 'flex';
+      retryBtn.style.display = 'inline-flex';
+      retryBtn.onclick = run;
+    }
+  }
+  run();
+})();
+</script>
+</body>
+</html>`;
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -369,7 +584,7 @@ export default async (req: Request): Promise<Response> => {
     const size = Number(payload.size || 0);
     const totalChunks = Number(payload.totalChunks || 0);
     if (!Number.isFinite(size) || size <= 0 || size > MAX_TOTAL_BYTES) {
-      return jsonResponse({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' }, 413);
+      return jsonResponse({ error: 'ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।' }, 413);
     }
     if (!Number.isInteger(totalChunks) || totalChunks < 1 || totalChunks > MAX_CHUNKS) {
       return jsonResponse({ error: 'অবৈধ ফাইল অংশ সংখ্যা।' }, 400);
@@ -389,6 +604,7 @@ export default async (req: Request): Promise<Response> => {
       mimeType: info.mimeType,
       size,
       totalChunks,
+      chunkSize: DEFAULT_CHUNK_BYTES,
       ownerUid: uid,
       createdAt: Date.now(),
     };
@@ -459,17 +675,26 @@ export default async (req: Request): Promise<Response> => {
       return jsonResponse({ error: 'এই আপলোডে অনুমতি নেই।' }, 403);
     }
 
-    // Verify all chunks exist (via metadata checks without buffering entire file in RAM)
+    // Verify all chunks exist in parallel batches (fast even for 40+ chunks, without buffering file in RAM)
     let totalActual = 0;
-    for (let i = 0; i < session.totalChunks; i++) {
-      const partMeta = await store.getMetadata(`${id}.part.${i}`);
-      if (!partMeta) {
-        return jsonResponse({ error: `ফাইলের অংশ ${i + 1} পাওয়া যায়নি। আবার আপলোড করো।` }, 400);
-      }
-      const partLen = Number((partMeta.metadata as { size?: number } | undefined)?.size || 0);
-      totalActual += partLen;
-      if (totalActual > MAX_TOTAL_BYTES) {
-        return jsonResponse({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' }, 413);
+    const batchSize = 8;
+    for (let start = 0; start < session.totalChunks; start += batchSize) {
+      const end = Math.min(session.totalChunks, start + batchSize);
+      const checks = await Promise.all(
+        Array.from({ length: end - start }, (_, offset) => {
+          const i = start + offset;
+          return store.getMetadata(`${id}.part.${i}`).then((partMeta) => ({ i, partMeta }));
+        })
+      );
+      for (const { i, partMeta } of checks) {
+        if (!partMeta) {
+          return jsonResponse({ error: `ফাইলের অংশ ${i + 1} পাওয়া যায়নি। আবার আপলোড করো।` }, 400);
+        }
+        const partLen = Number((partMeta.metadata as { size?: number } | undefined)?.size || 0);
+        totalActual += partLen;
+        if (totalActual > MAX_TOTAL_BYTES) {
+          return jsonResponse({ error: 'ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।' }, 413);
+        }
       }
     }
 
@@ -481,6 +706,7 @@ export default async (req: Request): Promise<Response> => {
       mimeType: session.mimeType,
       size: totalActual > 0 ? totalActual : session.size,
       totalChunks: session.totalChunks,
+      chunkSize: session.chunkSize || DEFAULT_CHUNK_BYTES,
       ownerUid: session.ownerUid,
       createdAt: session.createdAt,
     };
@@ -501,7 +727,68 @@ export default async (req: Request): Promise<Response> => {
     });
   }
 
-  // --- 5) Stream / download file: GET or HEAD /api/files/:id/:safeName ---
+  // --- 5) File metadata JSON: GET /api/files/:id/info ---
+  if (method === 'GET') {
+    const parts = subPath.split('/');
+    const id = parts[0] || '';
+    if (parts[1] === 'info' && UUID_RX.test(id)) {
+      const meta = (await store.get(`${id}.meta`, { type: 'json' })) as FileMeta | null;
+      if (!meta || !MIME_BY_EXT[meta.ext] || BLOCKED_EXTENSIONS.has(meta.ext)) {
+        return jsonResponse({ error: 'ফাইল পাওয়া যায়নি।' }, 404);
+      }
+      return new Response(
+        JSON.stringify({
+          id: meta.id,
+          originalName: meta.originalName,
+          safeName: meta.safeName,
+          ext: meta.ext,
+          mimeType: meta.mimeType || MIME_BY_EXT[meta.ext] || 'application/octet-stream',
+          size: meta.size,
+          totalChunks: meta.totalChunks || 0,
+          chunkSize: meta.chunkSize || DEFAULT_CHUNK_BYTES,
+          streamable: meta.size <= MAX_STREAM_BYTES,
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'public, max-age=3600',
+            'Access-Control-Allow-Origin': '*',
+          },
+        }
+      );
+    }
+
+    // --- 6) Single chunk download: GET /api/files/:id/part/:index ---
+    if (parts[1] === 'part' && parts[2] !== undefined && UUID_RX.test(id)) {
+      const index = Number(parts[2]);
+      if (!Number.isInteger(index) || index < 0 || index >= MAX_CHUNKS) {
+        return new Response('Invalid chunk index', { status: 400 });
+      }
+      const meta = (await store.get(`${id}.meta`, { type: 'json' })) as FileMeta | null;
+      if (!meta || !MIME_BY_EXT[meta.ext] || BLOCKED_EXTENSIONS.has(meta.ext)) {
+        return new Response('File not found', { status: 404 });
+      }
+      if (!meta.totalChunks || index >= meta.totalChunks) {
+        return new Response('Chunk not found', { status: 404 });
+      }
+      const chunkStream = await store.get(`${id}.part.${index}`, { type: 'stream' });
+      if (!chunkStream) {
+        return new Response('Chunk not found', { status: 404 });
+      }
+      return new Response(chunkStream, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+          'X-Content-Type-Options': 'nosniff',
+          'Access-Control-Allow-Origin': '*',
+        },
+      });
+    }
+  }
+
+  // --- 7) Stream / download file: GET or HEAD /api/files/:id/:safeName ---
   if (method === 'GET' || method === 'HEAD') {
     const id = subPath.split('/')[0] || '';
     if (!UUID_RX.test(id)) {
@@ -514,6 +801,32 @@ export default async (req: Request): Promise<Response> => {
     }
 
     const forceDownload = url.searchParams.get('download') === '1';
+
+    // Files larger than Netlify's 20 MB streaming ceiling use our built-in chunked browser assembler
+    if (meta.size > MAX_STREAM_BYTES && meta.totalChunks > 0) {
+      if (method === 'HEAD') {
+        return new Response(null, {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Cache-Control': 'public, max-age=300',
+            'Access-Control-Allow-Origin': '*',
+          },
+        });
+      }
+      const html = buildLargeFileAssemblerHtml(meta, forceDownload);
+      return new Response(html, {
+        status: 200,
+        headers: {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'public, max-age=300',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy':
+            "default-src 'self' blob:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; frame-src blob:; object-src blob:; connect-src 'self'",
+        },
+      });
+    }
+
     const isInlineAllowed = !forceDownload && INLINE_SAFE_EXTENSIONS.has(meta.ext);
     const headers = new Headers({
       'Content-Type': meta.mimeType || MIME_BY_EXT[meta.ext] || 'application/octet-stream',
@@ -543,7 +856,7 @@ export default async (req: Request): Promise<Response> => {
       return new Response(stream, { status: 200, headers });
     }
 
-    // Multi-chunk file: stream chunks sequentially to keep memory tiny
+    // Multi-chunk file (<= 18 MB): stream chunks sequentially to keep memory tiny
     const totalChunks = meta.totalChunks;
     const combinedStream = new ReadableStream<Uint8Array>({
       async start(controller) {

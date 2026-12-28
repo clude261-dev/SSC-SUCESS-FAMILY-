@@ -69,6 +69,7 @@ import { isSafePhotoUrl } from '../lib/imageCompress';
 import { getOfflineQuizQuestions } from '../lib/quizBank';
 import {
   detectFileKind,
+  getDownloadAttr,
   isImageUrl,
   isPdfUrl,
   toDownloadUrl,
@@ -1425,7 +1426,7 @@ export function ExamHallView({
               href={dlUrl}
               target="_blank"
               rel="noopener noreferrer"
-              download={exam.questionPaperName || true}
+              download={getDownloadAttr(exam.questionPaperUrl, exam.questionPaperName)}
               className="inline-flex items-center gap-1 rounded-lg bg-teal-700 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-teal-800"
             >
               <Download className="h-3.5 w-3.5" /> ডাউনলোড
@@ -2003,7 +2004,7 @@ export function ExamHallView({
                   href={toDownloadUrl(zoomImageUrl.url)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  download={zoomImageUrl.name}
+                  download={getDownloadAttr(zoomImageUrl.url, zoomImageUrl.name)}
                   className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white"
                 >
                   <Download className="h-3.5 w-3.5" /> ডাউনলোড
@@ -2689,7 +2690,7 @@ export function ExamHallView({
                   href={toDownloadUrl(zoomImageUrl.url)}
                   target="_blank"
                   rel="noopener noreferrer"
-                  download={zoomImageUrl.name}
+                  download={getDownloadAttr(zoomImageUrl.url, zoomImageUrl.name)}
                   className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-bold text-white"
                 >
                   <Download className="h-3.5 w-3.5" /> ডাউনলোড

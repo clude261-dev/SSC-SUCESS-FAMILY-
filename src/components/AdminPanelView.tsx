@@ -949,7 +949,7 @@ export function AdminPanelView() {
                     </p>
                   ) : (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      সরাসরি &ldquo;ফোন থেকে যেকোনো ফাইল&rdquo; বাটনে ট্যাপ করে PDF, ছবি, অডিও, DOC বা ZIP (২০ MB পর্যন্ত) আপলোড করো — অথবা চাইলে Google Drive লিংক দাও।
+                      সরাসরি &ldquo;ফোন থেকে যেকোনো ফাইল&rdquo; বাটনে ট্যাপ করে PDF, ছবি, অডিও, DOC বা ZIP (১০০ MB পর্যন্ত) আপলোড করো — আর আরও বড় বই/ভিডিও হলে Google Drive লিংক দাও।
                     </p>
                   )}
                 </div>

@@ -328,8 +328,10 @@ app.get('/api/uploads/:filename', (req: Request, res: Response) => {
 const FILES_DIR = path.resolve(__dirname, 'uploads_v2');
 fs.mkdirSync(FILES_DIR, { recursive: true });
 const UUID_RX = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
-const MAX_V2_BYTES = 20 * 1024 * 1024;
-const MAX_V2_CHUNKS = 12;
+const MAX_V2_BYTES = 100 * 1024 * 1024;
+const MAX_V2_CHUNKS = 45;
+const V2_CHUNK_BYTES = 2.5 * 1024 * 1024;
+const MAX_V2_STREAM_BYTES = 18 * 1024 * 1024;
 
 interface LocalFileMeta {
   id: string;
@@ -432,7 +434,7 @@ app.post('/api/files/upload', async (req: Request, res: Response) => {
       aborted = true;
       ws.destroy();
       if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
-      if (!res.headersSent) res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' });
+      if (!res.headersSent) res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।' });
       req.destroy();
     }
   });
@@ -526,7 +528,7 @@ app.post('/api/files/init', async (req: Request, res: Response) => {
   const numSize = Number(size || 0);
   const numChunks = Number(totalChunks || 0);
   if (!Number.isFinite(numSize) || numSize <= 0 || numSize > MAX_V2_BYTES) {
-    return res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' });
+    return res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।' });
   }
   if (!Number.isInteger(numChunks) || numChunks < 1 || numChunks > MAX_V2_CHUNKS) {
     return res.status(400).json({ error: 'অবৈধ ফাইল অংশ সংখ্যা।' });
@@ -586,7 +588,7 @@ app.post('/api/files/finalize', async (req: Request, res: Response) => {
     if (totalActual > MAX_V2_BYTES) {
       out.destroy();
       if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
-      return res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ২০ MB হতে পারবে।' });
+      return res.status(413).json({ error: 'ফাইলের সাইজ সর্বোচ্চ ১০০ MB হতে পারবে।' });
     }
     out.write(buf);
     fs.unlinkSync(partPath);
@@ -606,6 +608,57 @@ app.post('/api/files/finalize', async (req: Request, res: Response) => {
     size: meta.size,
     mimeType: meta.mimeType,
   });
+});
+
+app.get('/api/files/:id/info', (req: Request, res: Response) => {
+  const id = String(req.params.id || '').trim();
+  const metaPath = buildFileMetaPath(id, 'meta');
+  if (!metaPath || !fs.existsSync(metaPath)) {
+    return res.status(404).json({ error: 'ফাইল পাওয়া যায়নি।' });
+  }
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as LocalFileMeta;
+  if (!ALLOWED_UPLOAD_EXTENSIONS.has(meta.ext) || BLOCKED_UPLOAD_EXTENSIONS.has(meta.ext)) {
+    return res.status(403).json({ error: 'Forbidden file type' });
+  }
+  const totalChunks = Math.max(1, Math.ceil(meta.size / V2_CHUNK_BYTES));
+  return res.json({
+    id: meta.id,
+    originalName: meta.originalName,
+    safeName: meta.safeName,
+    ext: meta.ext,
+    mimeType: meta.mimeType || MIME_BY_EXT[meta.ext] || 'application/octet-stream',
+    size: meta.size,
+    totalChunks,
+    chunkSize: V2_CHUNK_BYTES,
+    streamable: meta.size <= MAX_V2_STREAM_BYTES,
+  });
+});
+
+app.get('/api/files/:id/part/:index', (req: Request, res: Response) => {
+  const id = String(req.params.id || '').trim();
+  const index = Number(req.params.index);
+  const metaPath = buildFileMetaPath(id, 'meta');
+  const dataPath = buildFileMetaPath(id, 'data');
+  if (!metaPath || !dataPath || !fs.existsSync(metaPath) || !fs.existsSync(dataPath)) {
+    return res.status(404).send('File not found');
+  }
+  if (!Number.isInteger(index) || index < 0 || index >= MAX_V2_CHUNKS) {
+    return res.status(400).send('Invalid chunk index');
+  }
+  const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as LocalFileMeta;
+  if (!ALLOWED_UPLOAD_EXTENSIONS.has(meta.ext) || BLOCKED_UPLOAD_EXTENSIONS.has(meta.ext)) {
+    return res.status(403).send('Forbidden file type');
+  }
+  const start = index * V2_CHUNK_BYTES;
+  if (start >= meta.size) {
+    return res.status(404).send('Chunk not found');
+  }
+  const end = Math.min(meta.size, start + V2_CHUNK_BYTES) - 1;
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  return fs.createReadStream(dataPath, { start, end }).pipe(res);
 });
 
 app.get(['/api/files/:id', '/api/files/:id/:safeName'], (req: Request, res: Response) => {

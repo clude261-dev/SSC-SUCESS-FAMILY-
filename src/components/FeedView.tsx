@@ -37,6 +37,7 @@ import { OperationType, db, handleFirestoreError } from '../lib/firebase';
 import { isSafePhotoUrl } from '../lib/imageCompress';
 import {
   detectFileKind,
+  getDownloadAttr,
   getFileExtLabel,
   isAudioUrl,
   isDirectVideoUrl,
@@ -888,7 +889,7 @@ export function FeedView({ onSelectProfile }: FeedViewProps) {
                             href={toDownloadUrl(post.mediaUrl)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            download={post.mediaName || undefined}
+                            download={getDownloadAttr(post.mediaUrl, post.mediaName)}
                             className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-600 shrink-0"
                           >
                             <Download className="h-3 w-3" />
@@ -933,7 +934,7 @@ export function FeedView({ onSelectProfile }: FeedViewProps) {
                             href={toDownloadUrl(post.mediaUrl)}
                             target="_blank"
                             rel="noopener noreferrer"
-                            download={post.mediaName || undefined}
+                            download={getDownloadAttr(post.mediaUrl, post.mediaName)}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800 shrink-0"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -1263,7 +1264,7 @@ export function FeedView({ onSelectProfile }: FeedViewProps) {
                   href={toDownloadUrl(activePdfPost.mediaUrl)}
                   target="_blank"
                   rel="noreferrer"
-                  download={isGoogleDriveUrl(activePdfPost.mediaUrl) ? undefined : activePdfPost.mediaName || true}
+                  download={getDownloadAttr(activePdfPost.mediaUrl, activePdfPost.mediaName)}
                   className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
                   title="ডাউনলোড করো"
                   aria-label="ডাউনলোড করো"
